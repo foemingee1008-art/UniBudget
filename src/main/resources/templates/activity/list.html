@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments :: head('Activity')}"></head>
+<body>
+<main class="app">
+    <header th:replace="~{fragments :: header}"></header>
+    <div th:replace="~{fragments :: flash}"></div>
+    <h1>Activity</h1>
+    <form th:action="@{/activity}" method="get" class="filters">
+        <select name="category">
+            <option value="">All categories</option>
+            <option th:each="c : ${categories}" th:value="${c}" th:text="${c.label()}" th:selected="${c == category}"></option>
+        </select>
+        <input type="month" name="month" th:value="${month}">
+        <button type="submit" class="secondary">Filter</button>
+    </form>
+    <p class="muted" th:if="${transactions.isEmpty()}">No confirmed transactions match.</p>
+    <ul class="list">
+        <li th:each="t : ${transactions}">
+            <span th:text="${t.details().name()}"></span>
+            <span class="muted small" th:text="${t.details().kind().label()} + ' · ' + ${t.details().category().label()} + ' · ' + ${t.details().occurredOn()}"></span>
+            <b th:text="${t.details().amount().format()}"></b>
+            <a th:href="@{/activity/{id}/edit(id=${t.id()})}">Edit</a>
+        </li>
+    </ul>
+    <nav th:replace="~{fragments :: tabs('activity')}"></nav>
+</main>
+</body>
+</html>

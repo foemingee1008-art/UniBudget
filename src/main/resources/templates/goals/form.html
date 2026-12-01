@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments :: head('Goal')}"></head>
+<body>
+<main class="app narrow">
+    <h1 th:text="${goalId} ? 'Edit goal' : 'Plan for something that matters'">Goal</h1>
+    <p class="muted">Reserved money stays in your balance but is kept out of your flexible balance while the goal is active.</p>
+    <form th:action="${goalId} ? @{/goals/{id}(id=${goalId})} : @{/goals}" th:object="${form}" method="post" class="stack">
+        <label>Goal name <input type="text" th:field="*{name}" maxlength="80" placeholder="Langkawi trip" required></label>
+        <p class="error" th:if="${#fields.hasErrors('name')}" th:errors="*{name}"></p>
+        <label>Target amount (RM) <input type="text" inputmode="decimal" th:field="*{target}" placeholder="1500.00" required></label>
+        <p class="error" th:if="${#fields.hasErrors('target')}" th:errors="*{target}"></p>
+        <label>Reserve from current funds (RM) <input type="text" inputmode="decimal" th:field="*{reserved}" placeholder="200.00" required></label>
+        <p class="error" th:if="${#fields.hasErrors('reserved')}" th:errors="*{reserved}"></p>
+        <label>Target date (optional) <input type="date" th:field="*{targetDate}"></label>
+        <button type="submit" class="cta">Save goal</button>
+    </form>
+    <a th:if="${onboarding}" th:href="@{/}" class="secondary">Skip for now</a>
+    <a th:unless="${onboarding}" th:href="@{/goals}">Cancel</a>
+</main>
+</body>
+</html>

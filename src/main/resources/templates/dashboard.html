@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments :: head('Home')}"></head>
+<body>
+<main class="app">
+    <header th:replace="~{fragments :: header}"></header>
+    <div th:replace="~{fragments :: flash}"></div>
+
+    <h1 th:text="${#strings.isEmpty(profile.displayName())} ? 'Hello.' : 'Hello, ' + ${profile.displayName()} + '.'">Hello.</h1>
+
+    <section class="card">
+        <p class="muted">Flexible balance</p>
+        <p class="money" th:classappend="${summary.flexibleBalance().isNegative()} ? 'negative'"
+           th:text="${summary.flexibleBalance().format()}">RM0.00</p>
+        <dl class="breakdown">
+            <dt>Current balance</dt><dd th:text="${summary.currentBalance().format()}"></dd>
+            <dt>Planned funds</dt><dd th:text="'−' + ${summary.plannedFunds().format()}"></dd>
+            <dt class="sub">Remaining essentials</dt><dd th:text="${summary.remainingEssential().format()}"></dd>
+            <dt class="sub">Emergency reserve</dt><dd th:text="${summary.emergencyReserve().format()}"></dd>
+            <dt class="sub">Active goal reservations</dt><dd th:text="${summary.activeGoalReserved().format()}"></dd>
+        </dl>
+        <p class="muted small" th:if="${summary.expectedMonthlyIncome().isPositive()}"
+           th:text="'Expected income of ' + ${summary.expectedMonthlyIncome().format()} + ' is not counted until it arrives.'"></p>
+        <a th:href="@{/what-if}" class="cta">Can I afford something?</a>
+    </section>
+
+    <p class="notice" th:if="${pendingDrafts > 0}">
+        <a th:href="@{/record}" th:text="${pendingDrafts} + ' draft(s) waiting for your review'"></a>
+    </p>
+
+    <section>
+        <h2>Recent transactions</h2>
+        <p class="muted" th:if="${recent.isEmpty()}">No confirmed transactions yet. <a th:href="@{/record}">Record one</a>.</p>
+        <ul class="list">
+            <li th:each="t : ${recent}">
+                <span th:text="${t.details().name()}"></span>
+                <span class="muted small" th:text="${t.details().category().label()} + ' · ' + ${t.details().occurredOn()}"></span>
+                <b th:text="(${t.details().kind().balanceSign() < 0} ? '−' : (${t.details().kind().balanceSign() > 0} ? '+' : '')) + ${t.details().amount().format()}"></b>
+            </li>
+        </ul>
+    </section>
+    <nav th:replace="~{fragments :: tabs('home')}"></nav>
+</main>
+</body>
+</html>

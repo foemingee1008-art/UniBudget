@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments :: head('Set up')}"></head>
+<body>
+<main class="app narrow">
+    <h1>Set up your financial plan</h1>
+    <p class="muted">Enter what you have right now. You can change this later in Settings.</p>
+    <form th:action="@{/onboarding}" th:object="${form}" method="post" class="stack">
+        <label>What should we call you? <input type="text" th:field="*{displayName}" maxlength="60"></label>
+        <h2>Your financial resources</h2>
+        <label>Money available now (RM) <input type="text" inputmode="decimal" th:field="*{currentBalance}" placeholder="850.00" required></label>
+        <p class="error" th:if="${#fields.hasErrors('currentBalance')}" th:errors="*{currentBalance}"></p>
+        <label>Expected monthly income (RM) <input type="text" inputmode="decimal" th:field="*{expectedMonthlyIncome}" placeholder="0.00" required></label>
+        <p class="muted small">Expected income is shown for context only. It is not counted as money you have.</p>
+        <p class="error" th:if="${#fields.hasErrors('expectedMonthlyIncome')}" th:errors="*{expectedMonthlyIncome}"></p>
+        <h2>Your essential expenses</h2>
+        <label>Essential costs still to pay this month (RM) <input type="text" inputmode="decimal" th:field="*{essentialBudget}" placeholder="280.00" required></label>
+        <p class="error" th:if="${#fields.hasErrors('essentialBudget')}" th:errors="*{essentialBudget}"></p>
+        <label>Emergency reserve to keep aside (RM) <input type="text" inputmode="decimal" th:field="*{emergencyReserve}" placeholder="100.00" required></label>
+        <p class="error" th:if="${#fields.hasErrors('emergencyReserve')}" th:errors="*{emergencyReserve}"></p>
+        <button type="submit" class="cta">Continue</button>
+    </form>
+</main>
+</body>
+</html>

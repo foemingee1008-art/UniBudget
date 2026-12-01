@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments :: head('What-if')}"></head>
+<body>
+<main class="app">
+    <header th:replace="~{fragments :: header}"></header>
+    <h1>What if I buy…</h1>
+    <p class="muted">This is a preview only. Nothing is recorded.</p>
+    <form th:action="@{/what-if}" th:object="${form}" method="post" class="stack">
+        <label>Item <input type="text" th:field="*{item}" maxlength="80" placeholder="Concert ticket" required></label>
+        <p class="error" th:if="${#fields.hasErrors('item')}" th:errors="*{item}"></p>
+        <label>Price (RM) <input type="text" inputmode="decimal" th:field="*{price}" placeholder="180.00" required></label>
+        <p class="error" th:if="${#fields.hasErrors('price')}" th:errors="*{price}"></p>
+        <button type="submit" class="cta">See the impact</button>
+    </form>
+
+    <section class="card" th:if="${result}">
+        <dl class="breakdown">
+            <dt>Flexible balance now</dt><dd th:text="${result.before().flexibleBalance().format()}"></dd>
+            <dt>After this purchase</dt>
+            <dd th:classappend="${result.flexibleAfter().isNegative()} ? 'negative'" th:text="${result.flexibleAfter().format()}"></dd>
+            <dt>Balance after</dt><dd th:text="${result.balanceAfter().format()}"></dd>
+            <dt th:if="${result.shortfall().isPositive()}">Beyond flexible balance</dt>
+            <dd th:if="${result.shortfall().isPositive()}" th:text="${result.shortfall().format()}"></dd>
+        </dl>
+        <p th:text="${explanation.text()}"></p>
+        <p class="muted small" th:text="${explanation.fromAi()} ? 'Explanation written by ILMU from the figures above.' : 'Standard explanation (AI not used).'"></p>
+    </section>
+    <nav th:replace="~{fragments :: tabs('whatif')}"></nav>
+</main>
+</body>
+</html>

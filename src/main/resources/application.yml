@@ -1,0 +1,49 @@
+spring:
+  application:
+    name: unibudget
+  config:
+    # Local development: secrets live in an untracked .env file (see .env.example).
+    # In production the same names are set as host environment variables.
+    import: optional:file:.env[.properties]
+  datasource:
+    url: ${DATABASE_URL}
+    username: ${DATABASE_USERNAME}
+    password: ${DATABASE_PASSWORD}
+    hikari:
+      maximum-pool-size: 5
+  flyway:
+    locations: classpath:db/migration
+    # Flyway's history table lives in its own schema, which the Supabase REST API does not expose.
+    # Migrations always name the public schema explicitly.
+    default-schema: flyway_meta
+    schemas: flyway_meta
+    create-schemas: true
+  thymeleaf:
+    cache: false
+
+server:
+  port: ${PORT:8080}
+  servlet:
+    session:
+      timeout: 12h
+      cookie:
+        http-only: true
+        same-site: lax
+  error:
+    include-stacktrace: never
+
+unibudget:
+  zone: Asia/Kuala_Lumpur
+  supabase:
+    url: ${SUPABASE_URL}
+    anon-key: ${SUPABASE_ANON_KEY}
+  ilmu:
+    base-url: ${ILMU_BASE_URL:https://api.ilmu.ai/v1}
+    api-key: ${ILMU_API_KEY:}
+    model: ${ILMU_MODEL:ilmu-mini-v3.3}
+    timeout: 20s
+
+logging:
+  level:
+    # Never raise these to DEBUG in production: request bodies may contain financial data.
+    org.springframework.web.client: WARN

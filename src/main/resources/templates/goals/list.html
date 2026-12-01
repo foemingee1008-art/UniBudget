@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments :: head('Goals')}"></head>
+<body>
+<main class="app">
+    <header th:replace="~{fragments :: header}"></header>
+    <div th:replace="~{fragments :: flash}"></div>
+    <h1>Goals</h1>
+    <a th:href="@{/goals/new}" class="cta">New goal</a>
+    <p class="muted" th:if="${goals.isEmpty()}">No goals yet.</p>
+    <ul class="list">
+        <li th:each="g : ${goals}">
+            <span th:text="${g.name()} + (${g.isActive()} ? '' : ' (paused)')"></span>
+            <span class="muted small" th:text="${g.reserved().format()} + ' reserved of ' + ${g.target().format()} + ' · ' + ${g.progressPercent()} + '%'"></span>
+            <a th:href="@{/goals/{id}/edit(id=${g.id()})}">Edit</a>
+            <form th:if="${g.isActive()}" th:action="@{/goals/{id}/pause(id=${g.id()})}" method="post" class="inline"><button class="link">Pause</button></form>
+            <form th:unless="${g.isActive()}" th:action="@{/goals/{id}/resume(id=${g.id()})}" method="post" class="inline"><button class="link">Resume</button></form>
+            <form th:action="@{/goals/{id}/delete(id=${g.id()})}" method="post" class="inline"><button class="link danger">Delete</button></form>
+        </li>
+    </ul>
+    <nav th:replace="~{fragments :: tabs('goals')}"></nav>
+</main>
+</body>
+</html>

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments :: head('Settings')}"></head>
+<body>
+<main class="app narrow">
+    <h1>Settings</h1>
+    <p class="muted" th:text="'Signed in as ' + ${email}"></p>
+    <form th:action="@{/settings}" th:object="${form}" method="post" class="stack">
+        <label>Name <input type="text" th:field="*{displayName}" maxlength="60"></label>
+        <label>Money available now (RM) <input type="text" inputmode="decimal" th:field="*{currentBalance}" required></label>
+        <p class="error" th:if="${#fields.hasErrors('currentBalance')}" th:errors="*{currentBalance}"></p>
+        <label>Expected monthly income (RM) <input type="text" inputmode="decimal" th:field="*{expectedMonthlyIncome}" required></label>
+        <p class="error" th:if="${#fields.hasErrors('expectedMonthlyIncome')}" th:errors="*{expectedMonthlyIncome}"></p>
+        <label>Essential costs still to pay (RM) <input type="text" inputmode="decimal" th:field="*{essentialBudget}" required></label>
+        <p class="error" th:if="${#fields.hasErrors('essentialBudget')}" th:errors="*{essentialBudget}"></p>
+        <label>Emergency reserve (RM) <input type="text" inputmode="decimal" th:field="*{emergencyReserve}" required></label>
+        <p class="error" th:if="${#fields.hasErrors('emergencyReserve')}" th:errors="*{emergencyReserve}"></p>
+        <p class="muted small">Saving treats these as your figures from today onward.</p>
+        <button type="submit" class="cta">Save</button>
+        <a th:href="@{/}">Cancel</a>
+    </form>
+</main>
+</body>
+</html>

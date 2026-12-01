@@ -1,0 +1,25 @@
+# Build output
+target/
+out/
+
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.local.yml
+application-local.yml
+
+# IDE
+.idea/workspace.xml
+.idea/shelf/
+.idea/dataSources/
+.idea/dataSources.local.xml
+.idea/httpRequests/
+*.iml.bak
+
+# Claude Code personal settings
+.claude/settings.local.json
+
+# OS
+.DS_Store
+Thumbs.db

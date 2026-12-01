@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments :: head('Sign in')}"></head>
+<body>
+<main class="app narrow">
+    <h1>Sign in to UniBudget</h1>
+    <p class="notice" th:if="${param.signedOut}">You have signed out.</p>
+    <p class="error" th:if="${error}" th:text="${error}"></p>
+    <form th:action="@{/login}" th:object="${form}" method="post" class="stack">
+        <label>Email <input type="email" th:field="*{email}" autocomplete="email" required></label>
+        <p class="error" th:if="${#fields.hasErrors('email')}" th:errors="*{email}"></p>
+        <label>Password <input type="password" th:field="*{password}" autocomplete="current-password" required></label>
+        <p class="error" th:if="${#fields.hasErrors('password')}" th:errors="*{password}"></p>
+        <button type="submit" class="cta">Sign in</button>
+    </form>
+    <p class="muted">New here? <a th:href="@{/signup}">Create an account</a></p>
+</main>
+</body>
+</html>

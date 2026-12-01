@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<!-- TEST-ONLY dummy pages for exercising the backend. The real frontend is owned by the frontend team. -->
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:fragment="head(title)">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+    <title th:text="${title} + ' · UniBudget'">UniBudget</title>
+    <link rel="stylesheet" th:href="@{/css/app.css}">
+</head>
+<body>
+
+<header th:fragment="header" class="header">
+    <a th:href="@{/}" class="brand">UniBudget</a>
+    <nav class="header-actions">
+        <a th:href="@{/settings}">Settings</a>
+        <form th:action="@{/logout}" method="post" class="inline">
+            <button type="submit" class="link">Sign out</button>
+        </form>
+    </nav>
+</header>
+
+<div th:fragment="flash">
+    <p class="notice" th:if="${notice}" th:text="${notice}"></p>
+</div>
+
+<nav th:fragment="tabs(active)" class="tabs" aria-label="Main">
+    <a th:href="@{/}" th:classappend="${active == 'home'} ? 'on'">Home</a>
+    <a th:href="@{/activity}" th:classappend="${active == 'activity'} ? 'on'">Activity</a>
+    <a th:href="@{/record}" th:classappend="${active == 'record'} ? 'on'" class="plus">+ Record</a>
+    <a th:href="@{/goals}" th:classappend="${active == 'goals'} ? 'on'">Goals</a>
+    <a th:href="@{/what-if}" th:classappend="${active == 'whatif'} ? 'on'">What-if</a>
+</nav>
+
+<!-- Shared fields for manual entry, draft edit and transaction edit. Expects th:object="${form}". -->
+<th:block th:fragment="entryFields">
+    <label>Name <input type="text" th:field="*{name}" maxlength="80" required></label>
+    <p class="error" th:if="${#fields.hasErrors('name')}" th:errors="*{name}"></p>
+    <label>Amount (RM) <input type="text" inputmode="decimal" th:field="*{amount}" placeholder="12.50" required></label>
+    <p class="error" th:if="${#fields.hasErrors('amount')}" th:errors="*{amount}"></p>
+    <label>Type
+        <select th:field="*{kind}">
+            <option th:each="k : ${kinds}" th:value="${k}" th:text="${k.label()}"></option>
+        </select>
+    </label>
+    <label>Category
+        <select th:field="*{category}">
+            <option th:each="c : ${categories}" th:value="${c}" th:text="${c.label()}"></option>
+        </select>
+    </label>
+    <label>Date <input type="date" th:field="*{occurredOn}" required></label>
+    <p class="error" th:if="${#fields.hasErrors('occurredOn')}" th:errors="*{occurredOn}"></p>
+    <label class="check"><input type="checkbox" th:field="*{essential}"> Essential spending (rent, bills, transport to class)</label>
+</th:block>
+
+</body>
+</html>

@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org" lang="en">
+<head th:replace="~{fragments :: head('Record')}"></head>
+<body>
+<main class="app">
+    <header th:replace="~{fragments :: header}"></header>
+    <h1>Record spending</h1>
+
+    <section class="card">
+        <h2>Type it naturally</h2>
+        <form th:action="@{/record/text}" method="post" class="stack">
+            <textarea name="text" rows="3" maxlength="1000" placeholder="Lunch RM12.50, dinner RM20, Grab RM8" required></textarea>
+            <button type="submit" class="cta">Create drafts</button>
+        </form>
+        <ul class="notes" th:if="${notes}"><li th:each="n : ${notes}" th:text="${n}"></li></ul>
+    </section>
+
+    <section class="card">
+        <h2>Or add one manually</h2>
+        <form th:action="@{/record/manual}" th:object="${form}" method="post" class="stack">
+            <th:block th:replace="~{fragments :: entryFields}"></th:block>
+            <button type="submit" class="secondary">Add to review</button>
+        </form>
+    </section>
+
+    <section>
+        <h2>Review before saving</h2>
+        <p class="muted" th:if="${drafts.isEmpty()}">No drafts. Nothing changes your balance until you confirm.</p>
+        <form th:unless="${drafts.isEmpty()}" method="post" class="stack">
+            <ul class="list">
+                <li th:each="d : ${drafts}">
+                    <label class="check">
+                        <input type="checkbox" name="ids" th:value="${d.id()}" checked>
+                        <span th:text="${d.details().name()}"></span>
+                    </label>
+                    <span class="muted small" th:text="${d.details().kind().label()} + ' · ' + ${d.details().category().label()} + ' · ' + ${d.details().occurredOn()} + (${d.details().essential()} ? ' · essential' : '')"></span>
+                    <span class="muted small" th:text="${d.source().label()}"></span>
+                    <b th:text="${d.details().amount().format()}"></b>
+                    <a th:href="@{/record/drafts/{id}/edit(id=${d.id()})}">Edit</a>
+                </li>
+            </ul>
+            <button type="submit" class="cta" th:formaction="@{/record/confirm}">Confirm selected</button>
+            <button type="submit" class="secondary" th:formaction="@{/record/discard}">Discard selected</button>
+        </form>
+    </section>
+    <nav th:replace="~{fragments :: tabs('record')}"></nav>
+</main>
+</body>
+</html>
