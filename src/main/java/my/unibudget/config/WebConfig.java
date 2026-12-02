@@ -17,7 +17,8 @@ public class WebConfig implements WebMvcConfigurer {
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(onboarding)
-                .excludePathPatterns("/onboarding", "/login", "/signup", "/logout", "/error",
+                // The JSON API reports 409 ONBOARDING_REQUIRED itself instead of redirecting.
+                .excludePathPatterns("/api/**", "/onboarding", "/login", "/signup", "/logout", "/error",
                         "/css/**", "/js/**", "/img/**", "/favicon.ico");
     }
 }

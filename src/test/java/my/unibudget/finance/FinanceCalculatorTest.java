@@ -122,6 +122,29 @@ class FinanceCalculatorTest {
         assertThat(r.shortfall()).isEqualTo(Money.parse("70.50"));
     }
 
+    @Test
+    void perDayToTargetRoundsUpToTheNextSen() {
+        Goal g = new Goal(UUID.randomUUID(), USER, "Trip", Money.parse("1500"), Money.parse("200"),
+                TODAY.plusDays(90), GoalStatus.ACTIVE);
+        // RM1,300 remaining / 90 days = 1444.44 sen → 1445 sen
+        assertThat(FinanceCalculator.perDayToTarget(g, TODAY)).contains(Money.ofSen(1445));
+        assertThat(FinanceCalculator.daysLeft(g, TODAY)).contains(90L);
+    }
+
+    @Test
+    void perDayToTargetEdgeCases() {
+        Goal noDate = goal("A", "200", GoalStatus.ACTIVE);
+        Goal today = new Goal(UUID.randomUUID(), USER, "B", Money.parse("100"), Money.ZERO, TODAY, GoalStatus.ACTIVE);
+        Goal past = new Goal(UUID.randomUUID(), USER, "C", Money.parse("100"), Money.ZERO, TODAY.minusDays(3), GoalStatus.ACTIVE);
+        Goal funded = new Goal(UUID.randomUUID(), USER, "D", Money.parse("100"), Money.parse("150"), TODAY.plusDays(10), GoalStatus.ACTIVE);
+        assertThat(FinanceCalculator.perDayToTarget(noDate, TODAY)).isEmpty();
+        assertThat(FinanceCalculator.daysLeft(noDate, TODAY)).isEmpty();
+        assertThat(FinanceCalculator.perDayToTarget(today, TODAY)).isEmpty();
+        assertThat(FinanceCalculator.perDayToTarget(past, TODAY)).isEmpty();
+        assertThat(FinanceCalculator.daysLeft(past, TODAY)).contains(-3L);
+        assertThat(FinanceCalculator.perDayToTarget(funded, TODAY)).contains(Money.ZERO);
+    }
+
     private static FinancialSummary afterDemoExpenses() {
         List<Transaction> txs = new ArrayList<>();
         txs.add(tx("Lunch", "12.50", TransactionKind.EXPENSE, false, TODAY));

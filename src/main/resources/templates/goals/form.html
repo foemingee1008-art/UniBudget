@@ -15,8 +15,7 @@
         <label>Target date (optional) <input type="date" th:field="*{targetDate}"></label>
         <button type="submit" class="cta">Save goal</button>
     </form>
-    <a th:if="${onboarding}" th:href="@{/}" class="secondary">Skip for now</a>
-    <a th:unless="${onboarding}" th:href="@{/goals}">Cancel</a>
+    <a th:href="@{/goals}">Cancel</a>
 </main>
 </body>
 </html>

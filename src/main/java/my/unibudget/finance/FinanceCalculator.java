@@ -1,6 +1,9 @@
 package my.unibudget.finance;
 
+import java.time.LocalDate;
+import java.time.temporal.ChronoUnit;
 import java.util.Collection;
+import java.util.Optional;
 import my.unibudget.common.Money;
 import my.unibudget.goal.Goal;
 import my.unibudget.profile.FinancialProfile;
@@ -60,6 +63,32 @@ public final class FinanceCalculator {
                 planned,
                 balance.minus(planned),
                 profile.expectedMonthlyIncome());
+    }
+
+    /**
+     * How much to set aside per day to reach a goal by its target date: the remaining amount divided by the
+     * days left, rounded UP to the next sen so following it always reaches the target.
+     *
+     * @return empty when the goal has no target date, or the date is today or already past
+     */
+    public static Optional<Money> perDayToTarget(Goal goal, LocalDate today) {
+        if (goal.targetDate() == null) {
+            return Optional.empty();
+        }
+        long days = ChronoUnit.DAYS.between(today, goal.targetDate());
+        if (days < 1) {
+            return Optional.empty();
+        }
+        long remaining = goal.target().minus(goal.reserved()).sen();
+        if (remaining <= 0) {
+            return Optional.of(Money.ZERO);
+        }
+        return Optional.of(Money.ofSen(Math.ceilDiv(remaining, days)));
+    }
+
+    /** Days from {@code today} to the goal's target date (negative if past), or empty without a date. */
+    public static Optional<Long> daysLeft(Goal goal, LocalDate today) {
+        return Optional.ofNullable(goal.targetDate()).map(d -> ChronoUnit.DAYS.between(today, d));
     }
 
     /** Read-only projection of buying {@code item} for {@code price}. */

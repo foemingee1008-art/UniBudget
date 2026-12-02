@@ -28,6 +28,19 @@
         <a th:href="@{/record}" th:text="${pendingDrafts} + ' draft(s) waiting for your review'"></a>
     </p>
 
+    <section th:unless="${goals.isEmpty()}">
+        <h2>Goals</h2>
+        <ul class="list">
+            <li th:each="p : ${goals}">
+                <span th:text="${p.goal().name()} + (${p.goal().isActive()} ? '' : ' (paused)')"></span>
+                <span class="muted small" th:text="${p.goal().reserved().format()} + ' of ' + ${p.goal().target().format()} + ' · ' + ${p.goal().progressPercent()} + '%'"></span>
+                <span class="muted small" th:if="${p.perDayToTarget() != null}"
+                      th:text="${p.perDayToTarget().format()} + ' per day for ' + ${p.daysLeft()} + ' days reaches the target'"></span>
+                <span class="muted small" th:if="${p.daysLeft() != null and p.daysLeft() < 1 and p.remaining().isPositive()}">Target date reached</span>
+            </li>
+        </ul>
+    </section>
+
     <section>
         <h2>Recent transactions</h2>
         <p class="muted" th:if="${recent.isEmpty()}">No confirmed transactions yet. <a th:href="@{/record}">Record one</a>.</p>

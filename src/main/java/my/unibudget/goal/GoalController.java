@@ -11,7 +11,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
 @Controller
@@ -30,9 +29,7 @@ public class GoalController {
     }
 
     @GetMapping("/goals/new")
-    public String newForm(@ModelAttribute("form") GoalForm form,
-                          @RequestParam(required = false) String onboarding, Model model) {
-        model.addAttribute("onboarding", onboarding != null);
+    public String newForm(@ModelAttribute("form") GoalForm form) {
         return "goals/form";
     }
 
@@ -40,7 +37,6 @@ public class GoalController {
     public String create(@AuthenticationPrincipal AppUser user, @Valid @ModelAttribute("form") GoalForm form,
                          BindingResult errors, Model model, RedirectAttributes flash) {
         if (errors.hasErrors()) {
-            model.addAttribute("onboarding", false);
             return "goals/form";
         }
         goals.create(user.id(), form);
@@ -52,7 +48,6 @@ public class GoalController {
     public String editForm(@AuthenticationPrincipal AppUser user, @PathVariable UUID id, Model model) {
         model.addAttribute("form", GoalForm.from(goals.get(user.id(), id)));
         model.addAttribute("goalId", id);
-        model.addAttribute("onboarding", false);
         return "goals/form";
     }
 
@@ -62,7 +57,6 @@ public class GoalController {
                          RedirectAttributes flash) {
         if (errors.hasErrors()) {
             model.addAttribute("goalId", id);
-            model.addAttribute("onboarding", false);
             return "goals/form";
         }
         goals.update(user.id(), id, form);
