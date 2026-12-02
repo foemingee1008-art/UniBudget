@@ -9,6 +9,7 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.AccessDeniedHandlerImpl;
 import org.springframework.security.web.authentication.LoginUrlAuthenticationEntryPoint;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
@@ -62,6 +63,8 @@ public class SecurityConfig {
                         .defaultAccessDeniedHandlerFor((req, res, ex) -> writeJson(res,
                                 HttpServletResponse.SC_FORBIDDEN, "FORBIDDEN",
                                 "Request rejected. Refresh the CSRF token and try again."), API)
+                        // Pages: the normal 403 error page. Without this, the API handler would apply everywhere.
+                        .defaultAccessDeniedHandlerFor(new AccessDeniedHandlerImpl(), AnyRequestMatcher.INSTANCE)
                         // Pages: redirect to the login page. Registered after the API mapping, which wins first.
                         .defaultAuthenticationEntryPointFor(new LoginUrlAuthenticationEntryPoint("/login"),
                                 AnyRequestMatcher.INSTANCE))

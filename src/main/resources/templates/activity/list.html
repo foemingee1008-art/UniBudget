@@ -19,6 +19,7 @@
         <li th:each="t : ${transactions}">
             <span th:text="${t.details().name()}"></span>
             <span class="muted small" th:text="${t.details().kind().label()} + ' · ' + ${t.details().category().label()} + ' · ' + ${t.details().occurredOn()}"></span>
+            <span class="muted small" th:if="${t.details().occurredOn().isBefore(balanceAsOf)}">History only: before your balance date</span>
             <b th:text="${t.details().amount().format()}"></b>
             <a th:href="@{/activity/{id}/edit(id=${t.id()})}">Edit</a>
         </li>

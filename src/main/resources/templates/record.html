@@ -26,7 +26,8 @@
     <section>
         <h2>Review before saving</h2>
         <p class="muted" th:if="${drafts.isEmpty()}">No drafts. Nothing changes your balance until you confirm.</p>
-        <form th:unless="${drafts.isEmpty()}" method="post" class="stack">
+        <!-- th:action is required so Thymeleaf adds the CSRF token; the buttons override the target. -->
+        <form th:unless="${drafts.isEmpty()}" th:action="@{/record/confirm}" method="post" class="stack">
             <ul class="list">
                 <li th:each="d : ${drafts}">
                     <label class="check">
@@ -35,6 +36,7 @@
                     </label>
                     <span class="muted small" th:text="${d.details().kind().label()} + ' · ' + ${d.details().category().label()} + ' · ' + ${d.details().occurredOn()} + (${d.details().essential()} ? ' · essential' : '')"></span>
                     <span class="muted small" th:text="${d.source().label()}"></span>
+                    <span class="muted small" th:if="${d.details().occurredOn().isBefore(balanceAsOf)}">Dated before your balance date: will be saved to history but won't change your balance</span>
                     <b th:text="${d.details().amount().format()}"></b>
                     <a th:href="@{/record/drafts/{id}/edit(id=${d.id()})}">Edit</a>
                 </li>

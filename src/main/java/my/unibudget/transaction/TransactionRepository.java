@@ -70,8 +70,10 @@ public class TransactionRepository {
     }
 
     public void insert(UUID userId, EntryDetails details, EntrySource source) {
-        jdbc.sql("insert into transactions (user_id, occurred_on, name, category, kind, amount_sen, is_essential, source)"
-                        + " values (:userId, :occurredOn, :name, :category, :kind, :amountSen, :essential, :source)")
+        jdbc.sql("insert into transactions (user_id, occurred_on, name, category, kind, amount_sen, is_essential, source,"
+                        // clock_timestamp(), not now(): entries confirmed together keep a stable order.
+                        + " created_at) values (:userId, :occurredOn, :name, :category, :kind, :amountSen, :essential,"
+                        + " :source, clock_timestamp())")
                 .params(EntryRows.params(details))
                 .param("userId", userId)
                 .param("source", source.dbValue())

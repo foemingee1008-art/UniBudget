@@ -33,7 +33,11 @@ public class TransactionForm {
 
     /** Call only after bean validation passed. */
     public EntryDetails toDetails() {
-        return new EntryDetails(name, Money.parse(amount), category, kind, occurredOn, essential);
+        Money m = Money.parse(amount);
+        if (!m.isPositive()) {
+            throw new my.unibudget.common.DomainException("INVALID_AMOUNT", "Amount must be more than RM0.00.");
+        }
+        return new EntryDetails(name, m, category, kind, occurredOn, essential);
     }
 
     public static TransactionForm from(EntryDetails d) {

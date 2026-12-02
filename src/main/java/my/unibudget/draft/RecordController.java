@@ -6,6 +6,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 import my.unibudget.auth.AppUser;
+import my.unibudget.profile.ProfileService;
 import my.unibudget.transaction.Category;
 import my.unibudget.transaction.TransactionForm;
 import my.unibudget.transaction.TransactionKind;
@@ -29,14 +30,17 @@ public class RecordController {
 
     private final DraftService drafts;
     private final Clock clock;
+    private final ProfileService profiles;
 
-    public RecordController(DraftService drafts, Clock clock) {
+    public RecordController(DraftService drafts, Clock clock, ProfileService profiles) {
         this.drafts = drafts;
         this.clock = clock;
+        this.profiles = profiles;
     }
 
     @ModelAttribute
-    public void options(Model model) {
+    public void options(@AuthenticationPrincipal AppUser user, Model model) {
+        model.addAttribute("balanceAsOf", profiles.requireOnboarded(user.id()).balanceAsOf());
         model.addAttribute("categories", Category.values());
         model.addAttribute("kinds", TransactionKind.values());
     }
@@ -66,8 +70,7 @@ public class RecordController {
     @PostMapping("/record/text")
     public String addFromText(@AuthenticationPrincipal AppUser user, @RequestParam String text,
                               RedirectAttributes flash) {
-        List<String> notes = drafts.addFromText(user.id(), text);
-        flash.addFlashAttribute("notes", notes);
+        flash.addFlashAttribute("notes", drafts.addFromText(user.id(), text).notes());
         return "redirect:/record";
     }
 

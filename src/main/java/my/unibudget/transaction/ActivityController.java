@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import java.time.YearMonth;
 import java.util.UUID;
 import my.unibudget.auth.AppUser;
+import my.unibudget.profile.ProfileService;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.stereotype.Controller;
@@ -21,13 +22,16 @@ import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 public class ActivityController {
 
     private final TransactionService transactions;
+    private final ProfileService profiles;
 
-    public ActivityController(TransactionService transactions) {
+    public ActivityController(TransactionService transactions, ProfileService profiles) {
         this.transactions = transactions;
+        this.profiles = profiles;
     }
 
     @ModelAttribute
-    public void options(Model model) {
+    public void options(@AuthenticationPrincipal AppUser user, Model model) {
+        model.addAttribute("balanceAsOf", profiles.requireOnboarded(user.id()).balanceAsOf());
         model.addAttribute("categories", Category.values());
         model.addAttribute("kinds", TransactionKind.values());
     }

@@ -132,4 +132,59 @@ Formulas (computed on the server):
 - `balanceSign`: `-1` lowers the balance, `+1` raises it, `0` means a transfer or top-up that doesn't change it.
 - `recentTransactions` holds the latest 5 **confirmed** transactions. Drafts never appear here.
 
-Later states add: drafts and recording, activity, goals CRUD, What-if, and settings.
+## Options
+
+### `GET /api/options`
+Values for dropdowns: `{"categories": [{"code","label"}], "kinds": [{"code","label","balanceSign"}]}`.
+Send the `code` values back in requests.
+
+## Recording: drafts → review → confirm
+
+Every new entry, typed or manual, starts as a **draft**. Drafts are saved, so they survive a refresh, but
+they **never** affect any total. Only `POST /api/drafts/confirm` moves them into the ledger.
+
+Entry body (manual create, draft edit, transaction edit):
+
+```json
+{ "name": "Lunch", "amount": "12.50", "category": "food_and_beverage", "kind": "expense",
+  "occurredOn": "2026-12-02", "essential": false }
+```
+
+- `kind` is one of `expense`, `income`, `refund`, `transfer`, `top_up`.
+- `transfer` and `top_up` never change the balance.
+- `essential: true` is honoured only for `expense`. Such an expense reduces remaining essentials instead of
+  the flexible balance.
+
+| Endpoint | Body | Response |
+|---|---|---|
+| `GET /api/drafts` | | `200` list of drafts |
+| `POST /api/drafts/text` | `{"text": "Lunch RM12.50, dinner RM20, Grab RM8"}` (≤1000 chars) | `201 {"created": [draft…], "parser": {"code","label"}, "notes": ["…"]}` |
+| `POST /api/drafts` | entry body | `201` the new draft |
+| `PUT /api/drafts/{id}` | entry body | `200` the updated draft |
+| `POST /api/drafts/confirm` | `{"ids": ["uuid", …]}` | `200 {"confirmedCount": 3, "summary": {…as in dashboard}}` |
+| `POST /api/drafts/discard` | `{"ids": ["uuid", …]}` | `204` |
+
+- `parser.code` is `text_ai` (ILMU) or `text_rules` (the basic built-in parser). Show the label, so
+  AI-extracted entries are never presented as manual.
+- `notes` holds user-facing remarks, e.g. an item with no amount was skipped.
+- **Confirm is all-or-nothing and exactly-once.** If any id is no longer a pending draft (already
+  confirmed, discarded, or not yours), nothing is saved and you get `400` with
+  `error.code = "INVALID_REQUEST"`. Refresh the draft list and retry.
+- Draft fields: `id`, `batchId`, `name`, `amount`, `kind`, `balanceSign`, `category`, `occurredOn`, `essential`,
+  `source`, and `willCountTowardBalance`. That last one is `false` when the draft is dated before the
+  balance date: it will be saved to history only.
+
+## Activity: confirmed transactions
+
+| Endpoint | Response |
+|---|---|
+| `GET /api/transactions?category=food_and_beverage&month=2026-12` (both optional) | `200` list, newest first |
+| `GET /api/transactions/{id}` | `200` one transaction |
+| `PUT /api/transactions/{id}` with an entry body | `200` updated. The balance changes by exactly the difference. |
+| `DELETE /api/transactions/{id}` | `204`. Its effect on the balance is removed. |
+
+- There is no create endpoint. Confirmed transactions only come from drafts.
+- Another user's id returns `404`.
+- `countsTowardBalance: false` marks history-only entries dated before the balance date.
+
+Later states add: goals CRUD, What-if, and settings.

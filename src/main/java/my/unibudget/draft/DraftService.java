@@ -48,16 +48,18 @@ public class DraftService {
 
     /** A manual entry still goes through review so every entry has the same approval step. */
     @Transactional
-    public void addManual(UUID userId, EntryDetails details) {
-        drafts.insert(userId, UUID.randomUUID(), details, EntrySource.MANUAL);
+    public UUID addManual(UUID userId, EntryDetails details) {
+        UUID batchId = UUID.randomUUID();
+        drafts.insert(userId, batchId, details, EntrySource.MANUAL);
+        return batchId;
     }
 
-    /**
-     * Parses text into drafts. The AI call happens before the database transaction opens.
-     *
-     * @return user-facing notes from the parser (fallback used, items skipped, ...)
-     */
-    public List<String> addFromText(UUID userId, String text) {
+    /** Which batch the text produced, which parser ran, and user-facing notes (fallback used, items skipped). */
+    public record TextResult(UUID batchId, EntrySource source, List<String> notes) {
+    }
+
+    /** Parses text into drafts. The AI call happens before the database transaction opens. */
+    public TextResult addFromText(UUID userId, String text) {
         ParseOutcome outcome = parser.parse(text);
         UUID batchId = UUID.randomUUID();
         tx.executeWithoutResult(status -> {
@@ -65,7 +67,7 @@ public class DraftService {
                 drafts.insert(userId, batchId, entry, outcome.source());
             }
         });
-        return outcome.notes();
+        return new TextResult(batchId, outcome.source(), outcome.notes());
     }
 
     @Transactional

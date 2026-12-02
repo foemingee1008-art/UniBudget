@@ -52,8 +52,9 @@ public class DraftRepository {
 
     public void insert(UUID userId, UUID batchId, EntryDetails details, EntrySource source) {
         jdbc.sql("insert into transaction_drafts (user_id, batch_id, occurred_on, name, category, kind, amount_sen,"
-                        + " is_essential, source) values (:userId, :batchId, :occurredOn, :name, :category, :kind,"
-                        + " :amountSen, :essential, :source)")
+                        + " is_essential, source, created_at) values (:userId, :batchId, :occurredOn, :name, :category, :kind,"
+                        // clock_timestamp(), not now(): keeps the order entries were typed within one batch.
+                        + " :amountSen, :essential, :source, clock_timestamp())")
                 .params(EntryRows.params(details))
                 .param("userId", userId)
                 .param("batchId", batchId)

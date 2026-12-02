@@ -9,6 +9,9 @@ out/
 *.local.yml
 application-local.yml
 
+# Team handover packages (large binaries incl. APK; kept locally, not in Git)
+*Handover*.zip
+
 # IDE
 .idea/workspace.xml
 .idea/shelf/

@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
+import my.unibudget.common.ConflictException;
 import my.unibudget.common.Money;
 import my.unibudget.common.NotFoundException;
 import org.springframework.stereotype.Service;
@@ -34,6 +35,14 @@ public class ProfileService {
     @Transactional(readOnly = true)
     public FinancialProfile get(UUID userId) {
         return profiles.find(userId).orElseThrow(() -> new NotFoundException("Profile"));
+    }
+
+    /** @throws ConflictException ONBOARDING_REQUIRED if setup is not finished */
+    @Transactional(readOnly = true)
+    public FinancialProfile requireOnboarded(UUID userId) {
+        return profiles.find(userId)
+                .filter(FinancialProfile::onboardingComplete)
+                .orElseThrow(() -> new ConflictException("ONBOARDING_REQUIRED", "Finish setting up your plan first."));
     }
 
     @Transactional(readOnly = true)

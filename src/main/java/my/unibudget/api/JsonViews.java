@@ -8,7 +8,9 @@ import my.unibudget.finance.DashboardService.DashboardView;
 import my.unibudget.finance.FinancialSummary;
 import my.unibudget.finance.GoalProgress;
 import my.unibudget.goal.Goal;
+import my.unibudget.draft.TransactionDraft;
 import my.unibudget.transaction.EntryDetails;
+import my.unibudget.transaction.EntrySource;
 import my.unibudget.transaction.Transaction;
 
 /**
@@ -83,6 +85,10 @@ public final class JsonViews {
         }
     }
 
+    /**
+     * @param countsTowardBalance false when the entry is dated before the balance date: it is shown in history
+     *                            but was already reflected in the balance the student entered
+     */
     public record TransactionJson(
             UUID id,
             String name,
@@ -92,15 +98,49 @@ public final class JsonViews {
             CodeLabel category,
             LocalDate occurredOn,
             boolean essential,
-            CodeLabel source) {
+            CodeLabel source,
+            boolean countsTowardBalance) {
 
-        public static TransactionJson of(Transaction t) {
+        public static TransactionJson of(Transaction t, LocalDate balanceAsOf) {
             EntryDetails d = t.details();
-            return new TransactionJson(t.id(), d.name(), MoneyJson.of(d.amount()),
-                    new CodeLabel(d.kind().dbValue(), d.kind().label()), d.kind().balanceSign(),
-                    new CodeLabel(d.category().dbValue(), d.category().label()), d.occurredOn(), d.essential(),
-                    new CodeLabel(t.source().dbValue(), t.source().label()));
+            return new TransactionJson(t.id(), d.name(), MoneyJson.of(d.amount()), kindOf(d), d.kind().balanceSign(),
+                    categoryOf(d), d.occurredOn(), d.essential(), sourceOf(t.source()),
+                    !d.occurredOn().isBefore(balanceAsOf));
         }
+    }
+
+    /** An unconfirmed entry. Never included in any total until confirmed. */
+    public record DraftJson(
+            UUID id,
+            UUID batchId,
+            String name,
+            MoneyJson amount,
+            CodeLabel kind,
+            int balanceSign,
+            CodeLabel category,
+            LocalDate occurredOn,
+            boolean essential,
+            CodeLabel source,
+            boolean willCountTowardBalance) {
+
+        public static DraftJson of(TransactionDraft t, LocalDate balanceAsOf) {
+            EntryDetails d = t.details();
+            return new DraftJson(t.id(), t.batchId(), d.name(), MoneyJson.of(d.amount()), kindOf(d),
+                    d.kind().balanceSign(), categoryOf(d), d.occurredOn(), d.essential(), sourceOf(t.source()),
+                    !d.occurredOn().isBefore(balanceAsOf));
+        }
+    }
+
+    static CodeLabel kindOf(EntryDetails d) {
+        return new CodeLabel(d.kind().dbValue(), d.kind().label());
+    }
+
+    static CodeLabel categoryOf(EntryDetails d) {
+        return new CodeLabel(d.category().dbValue(), d.category().label());
+    }
+
+    static CodeLabel sourceOf(EntrySource s) {
+        return new CodeLabel(s.dbValue(), s.label());
     }
 
     public record DashboardJson(
@@ -115,11 +155,24 @@ public final class JsonViews {
                     v.profile().displayName(),
                     SummaryJson.of(v.summary(), v.profile().balanceAsOf()),
                     v.goals().stream().map(GoalJson::of).toList(),
-                    v.recentTransactions().stream().map(TransactionJson::of).toList(),
+                    v.recentTransactions().stream().map(t -> TransactionJson.of(t, v.profile().balanceAsOf())).toList(),
                     v.pendingDraftCount());
         }
     }
 
     public record MeJson(UUID userId, String email, boolean onboarded) {
+    }
+
+    /** Result of turning text into drafts: which parser ran and any user-facing notes. */
+    public record ParseResultJson(List<DraftJson> created, CodeLabel parser, List<String> notes) {
+    }
+
+    public record ConfirmResultJson(int confirmedCount, SummaryJson summary) {
+    }
+
+    public record OptionsJson(List<CodeLabel> categories, List<KindOption> kinds) {
+    }
+
+    public record KindOption(String code, String label, int balanceSign) {
     }
 }
