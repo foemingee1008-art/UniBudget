@@ -5,16 +5,17 @@ import java.util.UUID;
 import my.unibudget.config.AppProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.HttpStatusCodeException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Server-side calls to Supabase Auth (GoTrue). The browser never talks to Supabase directly. Passwords are
- * forwarded once over HTTPS and never stored or logged by UniBudget.
+ * Server-side calls to Supabase Auth (GoTrue). Supabase issues and rotates the tokens; this backend never
+ * stores passwords or tokens and never logs request bodies.
  */
 @Component
 public class SupabaseAuthClient {
@@ -30,68 +31,86 @@ public class SupabaseAuthClient {
                 .build();
     }
 
-    /** @return the signed-in user */
-    public AppUser signIn(String email, String password) {
-        JsonNode body = post("/token?grant_type=password", email, password, "Incorrect email or password.");
-        return toUser(body.path("user"));
+    /** Tokens plus the Supabase user they belong to. */
+    public record Session(String accessToken, String refreshToken, long expiresIn,
+                          UUID userId, String email, String metadataName) {
     }
 
-    /**
-     * Creates the account. With email confirmation disabled in Supabase (demo setting), Supabase returns a
-     * session immediately and the user is signed in.
-     *
-     * @throws SupabaseAuthException if confirmation is still required or the sign-up was rejected
-     */
-    public AppUser signUp(String email, String password) {
-        JsonNode body = post("/signup", email, password, "Could not create the account.");
+    public Session signUp(String email, String password, String name) {
+        JsonNode body = post("/signup", Map.of("email", email, "password", password, "data", Map.of("name", name)), null);
         if (body.path("access_token").isMissingNode() || body.path("access_token").isNull()) {
-            throw new SupabaseAuthException("Check your inbox to confirm your email, then sign in.");
+            // Email confirmation is enabled in Supabase; no session is issued until the email is confirmed.
+            throw SupabaseAuthException.confirmationRequired();
         }
-        return toUser(body.path("user"));
+        return session(body);
     }
 
-    private JsonNode post(String path, String email, String password, String fallbackMessage) {
+    public Session signIn(String email, String password) {
+        return session(post("/token?grant_type=password", Map.of("email", email, "password", password), null));
+    }
+
+    public Session refresh(String refreshToken) {
+        return session(post("/token?grant_type=refresh_token", Map.of("refresh_token", refreshToken), null));
+    }
+
+    /** Revokes the session that issued this access token (and its refresh tokens). */
+    public void signOut(String accessToken) {
+        post("/logout?scope=local", Map.of(), accessToken);
+    }
+
+    private JsonNode post(String path, Object payload, String bearer) {
         try {
-            JsonNode body = http.post()
-                    .uri(path)
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("email", email, "password", password))
-                    .retrieve()
-                    .body(JsonNode.class);
-            if (body == null) {
-                throw new SupabaseAuthException(fallbackMessage);
+            RestClient.RequestBodySpec spec = http.post().uri(path).contentType(MediaType.APPLICATION_JSON);
+            if (bearer != null) {
+                spec = spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + bearer);
             }
-            return body;
-        } catch (HttpClientErrorException e) {
-            throw new SupabaseAuthException(friendly(e, fallbackMessage));
+            JsonNode body = spec.body(payload).retrieve().body(JsonNode.class);
+            return body == null ? tools.jackson.databind.node.JsonNodeFactory.instance.objectNode() : body;
+        } catch (HttpStatusCodeException e) {
+            throw translate(e, path);
         } catch (RestClientException e) {
             log.warn("Supabase Auth unreachable: {}", e.getClass().getSimpleName());
-            throw new SupabaseAuthException("Sign-in service is unavailable. Please try again shortly.");
+            throw SupabaseAuthException.unavailable();
         }
     }
 
-    private static String friendly(HttpClientErrorException e, String fallback) {
+    static SupabaseAuthException translate(HttpStatusCodeException e, String path) {
         String body = e.getResponseBodyAsString();
-        if (body.contains("already registered") || body.contains("user_already_exists")) {
-            return "An account with this email already exists. Please sign in.";
+        int status = e.getStatusCode().value();
+        if (status == 429 || body.contains("over_request_rate_limit") || body.contains("over_email_send_rate_limit")) {
+            return SupabaseAuthException.rateLimited();
         }
-        if (body.contains("weak_password") || body.contains("Password should be")) {
-            return "Please choose a stronger password (at least 8 characters).";
+        if (status >= 500) {
+            return SupabaseAuthException.unavailable();
+        }
+        if (body.contains("user_already_exists") || body.contains("email_exists") || body.contains("already registered")) {
+            return SupabaseAuthException.emailTaken();
+        }
+        if (body.contains("weak_password")) {
+            return SupabaseAuthException.weakPassword();
+        }
+        if (body.contains("email_address_invalid") || body.contains("validation_failed")) {
+            return SupabaseAuthException.invalidEmail();
         }
         if (body.contains("email_not_confirmed")) {
-            return "Please confirm your email first.";
+            return SupabaseAuthException.confirmationRequired();
         }
-        if (e.getStatusCode().value() == 429) {
-            return "Too many attempts. Please wait a minute and try again.";
+        if (path.contains("grant_type=refresh_token")) {
+            return SupabaseAuthException.invalidRefreshToken();
         }
-        return fallback;
+        return SupabaseAuthException.invalidCredentials();
     }
 
-    private static AppUser toUser(JsonNode user) {
+    private static Session session(JsonNode body) {
+        JsonNode user = body.path("user");
         String id = user.path("id").asString(null);
-        if (id == null) {
-            throw new SupabaseAuthException("Sign-in failed. Please try again.");
+        String access = body.path("access_token").asString(null);
+        String refresh = body.path("refresh_token").asString(null);
+        if (id == null || access == null || refresh == null) {
+            throw SupabaseAuthException.unavailable();
         }
-        return new AppUser(UUID.fromString(id), user.path("email").asString(""));
+        return new Session(access, refresh, body.path("expires_in").asLong(3600),
+                UUID.fromString(id), user.path("email").asString(""),
+                user.path("user_metadata").path("name").asString(null));
     }
 }

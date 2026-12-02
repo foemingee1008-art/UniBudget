@@ -20,7 +20,9 @@ Onboarding → transaction draft → user approval → dashboard update → goal
 - Never expose API keys or user financial data in the client, logs, or Git.
 
 ## Scope
-Do not implement TNG PDF parsing, OCR, subscriptions, forecasting, bank integrations, or voice recording until the core MVP is deployed.
+The frozen RC6 Flutter frontend and its handover contracts (API contract v0.1, schema v0.1, ILMU spec v0.1) are the source of truth; follow them exactly. Build in this order: R1 foundations, R2 accounts and onboarding, R3 ledger, R4 plans, R5 dashboard/reports/what-if, R6 ILMU (categorize, copilot); then R7 import, subscriptions, preferences and support if time allows.
+TNG PDF parsing, OCR, voice recording and notification detection stay on the device; the backend only receives reviewed data. No bank integrations or payment execution.
+Never modify the frontend; the frontend teammate writes the Flutter networking code.
 
 ## Working style
 Read relevant files before making claims. Keep changes focused. Run lint, type checks, and the relevant tests after each feature. Do not use mock data where a real implementation is required. Ask before destructive commands, production deployment, or pushing code.

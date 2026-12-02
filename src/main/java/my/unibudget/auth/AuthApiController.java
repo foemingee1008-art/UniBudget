@@ -1,15 +1,20 @@
 package my.unibudget.auth;
 
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.security.SecurityRequirements;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import java.util.Map;
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import java.util.Locale;
+import my.unibudget.account.AccountService;
+import my.unibudget.account.AccountService.UserView;
 import my.unibudget.api.ApiResponse;
-import my.unibudget.api.JsonViews.MeJson;
-import my.unibudget.profile.ProfileService;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.web.csrf.CsrfToken;
+import org.springframework.security.core.Authentication;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -17,56 +22,86 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/**
- * JSON sign-up / sign-in / sign-out. Authentication is a server session cookie; every POST must send the
- * CSRF token from {@code GET /api/auth/csrf} (also set in the {@code XSRF-TOKEN} cookie) in the
- * {@code X-XSRF-TOKEN} header.
- */
+/** Authentication (contract v0.1 §03). Supabase Auth issues the tokens; we return them unchanged. */
 @RestController
-@RequestMapping("/api/auth")
+@RequestMapping("/api/v1")
+@Tag(name = "Auth", description = "Register, sign in, refresh and sign out. Returns Supabase access/refresh tokens.")
 public class AuthApiController {
 
-    private final SupabaseAuthClient supabase;
-    private final SessionAuthenticator sessions;
-    private final ProfileService profiles;
+    private static final DefaultBearerTokenResolver BEARER = new DefaultBearerTokenResolver();
 
-    public AuthApiController(SupabaseAuthClient supabase, SessionAuthenticator sessions, ProfileService profiles) {
+    private final SupabaseAuthClient supabase;
+    private final AccountService accounts;
+
+    public AuthApiController(SupabaseAuthClient supabase, AccountService accounts) {
         this.supabase = supabase;
-        this.sessions = sessions;
-        this.profiles = profiles;
+        this.accounts = accounts;
     }
 
-    /** Returns the CSRF token and sets the XSRF-TOKEN cookie. Call once before the first POST. */
-    @GetMapping("/csrf")
-    public ApiResponse<Map<String, String>> csrf(CsrfToken token) {
-        return ApiResponse.of(Map.of("headerName", token.getHeaderName(), "token", token.getToken()));
+    public record RegisterRequest(
+            @NotBlank @Size(max = 80) String name,
+            @NotBlank @Email @Size(max = 254) String email,
+            @NotBlank @Size(min = 8, max = 72, message = "Use 8-72 characters") String password) {
+    }
+
+    public record LoginRequest(
+            @NotBlank @Email @Size(max = 254) String email,
+            @NotBlank @Size(max = 72) String password) {
+    }
+
+    public record RefreshRequest(@NotBlank @Size(max = 4096) String refreshToken) {
+    }
+
+    /** Session response: user plus Supabase tokens. {@code expiresIn} is in seconds. */
+    public record SessionView(UserView user, String accessToken, String refreshToken, long expiresIn) {
+    }
+
+    @PostMapping("/auth/register")
+    @ResponseStatus(HttpStatus.CREATED)
+    @SecurityRequirements
+    @Operation(summary = "Create an account and sign in", description = "409 EMAIL_ALREADY_REGISTERED if the email is taken.")
+    public ApiResponse<SessionView> register(@Valid @RequestBody RegisterRequest body) {
+        String name = body.name().strip();
+        SupabaseAuthClient.Session s = supabase.signUp(normalize(body.email()), body.password(), name);
+        UserView user = accounts.ensureAccount(s.userId(), s.email(), name);
+        return ApiResponse.of(new SessionView(user, s.accessToken(), s.refreshToken(), s.expiresIn()));
+    }
+
+    @PostMapping("/auth/login")
+    @SecurityRequirements
+    @Operation(summary = "Sign in", description = "Generic 401 INVALID_CREDENTIALS for any wrong email/password.")
+    public ApiResponse<SessionView> login(@Valid @RequestBody LoginRequest body) {
+        SupabaseAuthClient.Session s = supabase.signIn(normalize(body.email()), body.password());
+        UserView user = accounts.ensureAccount(s.userId(), s.email(), s.metadataName());
+        return ApiResponse.of(new SessionView(user, s.accessToken(), s.refreshToken(), s.expiresIn()));
+    }
+
+    @PostMapping("/auth/refresh")
+    @SecurityRequirements
+    @Operation(summary = "Get new tokens", description = "Refresh tokens rotate: always store the new refreshToken. "
+            + "401 INVALID_REFRESH_TOKEN when revoked or already used.")
+    public ApiResponse<SessionView> refresh(@Valid @RequestBody RefreshRequest body) {
+        SupabaseAuthClient.Session s = supabase.refresh(body.refreshToken());
+        UserView user = accounts.ensureAccount(s.userId(), s.email(), s.metadataName());
+        return ApiResponse.of(new SessionView(user, s.accessToken(), s.refreshToken(), s.expiresIn()));
+    }
+
+    @PostMapping("/auth/logout")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "Sign out", description = "Revokes this session's refresh tokens. The app must also clear local state.")
+    public void logout(HttpServletRequest request) {
+        // Read the already-verified token from the header: Spring erases credentials after authentication.
+        supabase.signOut(BEARER.resolve(request));
     }
 
     @GetMapping("/me")
-    public ApiResponse<MeJson> me(@AuthenticationPrincipal AppUser user) {
-        return ApiResponse.of(new MeJson(user.id(), user.email(), profiles.isOnboarded(user.id())));
+    @Operation(summary = "Current user", description = "resumeStep is 1-4 while onboarding is incomplete, 0 when complete.")
+    public ApiResponse<UserView> me(Authentication authentication) {
+        AppUser user = (AppUser) authentication.getPrincipal();
+        return ApiResponse.of(accounts.ensureAccount(user.id(), user.email(), null));
     }
 
-    @PostMapping("/signup")
-    @ResponseStatus(HttpStatus.CREATED)
-    public ApiResponse<MeJson> signup(@Valid @RequestBody CredentialsForm body,
-                                      HttpServletRequest request, HttpServletResponse response) {
-        AppUser user = supabase.signUp(body.getEmail(), body.getPassword());
-        sessions.signIn(user, request, response);
-        return ApiResponse.of(new MeJson(user.id(), user.email(), false));
-    }
-
-    @PostMapping("/login")
-    public ApiResponse<MeJson> login(@Valid @RequestBody CredentialsForm body,
-                                     HttpServletRequest request, HttpServletResponse response) {
-        AppUser user = supabase.signIn(body.getEmail(), body.getPassword());
-        sessions.signIn(user, request, response);
-        return ApiResponse.of(new MeJson(user.id(), user.email(), profiles.isOnboarded(user.id())));
-    }
-
-    @PostMapping("/logout")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void logout(HttpServletRequest request) {
-        sessions.signOut(request);
+    static String normalize(String email) {
+        return email.strip().toLowerCase(Locale.ROOT);
     }
 }

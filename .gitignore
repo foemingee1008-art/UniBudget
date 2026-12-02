@@ -9,6 +9,9 @@ out/
 *.local.yml
 application-local.yml
 
+# Local data backups (contain financial test data; never commit)
+backups/
+
 # Team handover packages (large binaries incl. APK; kept locally, not in Git)
 *Handover*.zip
 
