@@ -1,6 +1,5 @@
 package my.unibudget.config;
 
-import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -43,28 +42,44 @@ public class DatabaseUrlNormalizer implements EnvironmentPostProcessor, Ordered 
         env.getPropertySources().addFirst(new MapPropertySource("unibudgetDatabaseUrl", props));
     }
 
-    record Converted(String jdbcUrl, String username, String password) {
+    public record Converted(String jdbcUrl, String username, String password) {
     }
 
-    /** @throws IllegalArgumentException if the URL is not a postgres(ql):// URL */
-    static Converted convert(String url) {
-        URI uri = URI.create(url);
-        if (!"postgresql".equals(uri.getScheme()) && !"postgres".equals(uri.getScheme())) {
+    /**
+     * Parses {@code postgres(ql)://user:password@host:port/db?query}. Credentials may contain characters such as
+     * {@code @ / ? #} (Supabase-generated passwords do), so the host is taken after the LAST {@code @}.
+     *
+     * @throws IllegalArgumentException if the URL is not a postgres(ql):// URL (message never includes the URL)
+     */
+    public static Converted convert(String url) {
+        String rest;
+        if (url.startsWith("postgresql://")) {
+            rest = url.substring("postgresql://".length());
+        } else if (url.startsWith("postgres://")) {
+            rest = url.substring("postgres://".length());
+        } else {
             throw new IllegalArgumentException("DATABASE_URL must start with jdbc:postgresql:// or postgresql://");
         }
-        int port = uri.getPort() == -1 ? 5432 : uri.getPort();
-        String path = uri.getRawPath() == null || uri.getRawPath().isBlank() ? "/postgres" : uri.getRawPath();
-        String query = uri.getRawQuery() == null ? "sslmode=require"
-                : uri.getRawQuery().contains("sslmode=") ? uri.getRawQuery() : uri.getRawQuery() + "&sslmode=require";
-        String jdbc = "jdbc:postgresql://" + uri.getHost() + ":" + port + path + "?" + query;
+        int at = rest.lastIndexOf('@');
+        String credentials = at >= 0 ? rest.substring(0, at) : null;
+        String hostPart = at >= 0 ? rest.substring(at + 1) : rest;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("^([A-Za-z0-9.-]+)(?::(\\d+))?(/[A-Za-z0-9_]*)?(?:\\?(.*))?$").matcher(hostPart);
+        if (!m.matches()) {
+            throw new IllegalArgumentException("DATABASE_URL host part is not valid");
+        }
+        String port = m.group(2) == null ? "5432" : m.group(2);
+        String path = m.group(3) == null || m.group(3).length() <= 1 ? "/postgres" : m.group(3);
+        String query = m.group(4) == null || m.group(4).isBlank() ? "sslmode=require"
+                : m.group(4).contains("sslmode=") ? m.group(4) : m.group(4) + "&sslmode=require";
         String user = null;
         String password = null;
-        if (uri.getRawUserInfo() != null) {
-            String[] parts = uri.getRawUserInfo().split(":", 2);
-            user = decode(parts[0]);
-            password = parts.length > 1 ? decode(parts[1]) : null;
+        if (credentials != null) {
+            int colon = credentials.indexOf(':');
+            user = decode(colon >= 0 ? credentials.substring(0, colon) : credentials);
+            password = colon >= 0 ? decode(credentials.substring(colon + 1)) : null;
         }
-        return new Converted(jdbc, user, password);
+        return new Converted("jdbc:postgresql://" + m.group(1) + ":" + port + path + "?" + query, user, password);
     }
 
     private static String decode(String s) {

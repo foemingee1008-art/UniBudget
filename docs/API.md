@@ -7,8 +7,8 @@ implementation makes a choice the contract leaves open. Interactive docs, always
 | Module | Status |
 |---|---|
 | R1 Foundations: auth, envelope, errors, revision/idempotency infrastructure | **Live** |
-| R2 `/me` resume step, `/bootstrap`, onboarding | `/me` live; the rest is next |
-| R3 ledger (`/transactions`, `/drafts`, balance adjustments) | Planned |
+| R2 `/me`, `/bootstrap`, onboarding draft/complete, `/financial-profile` | **Live (local)** |
+| R3 ledger: `/transactions`, `/drafts`, `/balance-adjustments` | **Live (local)** |
 | R4 plans · R5 dashboard/reports/what-if · R6 `/ai/*` | Planned |
 
 Base URL: local `http://localhost:8080/api/v1`; staging URL to follow.
@@ -107,3 +107,76 @@ Returns `200 {"data": {"status": "ok", "database": "up"}}`, or `503` with `"data
   `422 EMAIL_CONFIRMATION_REQUIRED`. Confirmation is currently **off** in this project.
 - **`/auth/password-reset` and `/auth/password-reset/confirm`** are not implemented yet: they need an email
   flow. Planned for R2 if required.
+
+## Account bootstrap and onboarding (contract §03, §06)
+
+| Route | Body | Response |
+|---|---|---|
+| `GET /bootstrap` | none | `{user, financialProfile, onboardingDraft, summary, records[], recordsTruncated, drafts[], plans[], adjustments[], subscriptions: [], preferences: null}` + `revision`, all from **one** consistent snapshot. `records` holds confirmed records (newest first, up to 2,000; page with `/transactions` beyond that). `drafts` carry `reviewStatus`. |
+| `GET /onboarding/draft` | none | `{resumeStep, payload, updatedAt}` or `null` |
+| `PUT /onboarding/draft` | `{resumeStep: 1..4, payload: {any JSON object}}` | Saved draft. No ledger effect. `/me` then reports this `resumeStep`. |
+| `POST /onboarding/complete` | see below; **Idempotency-Key + expectedRevision** | The bootstrap snapshot + `revision`. `409 ALREADY_ONBOARDED` on a second completion. |
+| `GET /financial-profile` | none | `{name, onboardingComplete, openingSen, openingDeltaSen, incomeSen, incomeFrequency, monthlyIncomeSen, essentialSen, reserveSen}` + `revision` |
+| `PATCH /financial-profile` | any of `{incomeSen, incomeFrequency, essentialSen, reserveSen}` + `expectedRevision` | `{profile, summary}` + `revision`. **Never changes cash.** Caps 0–99,999,999 sen. |
+| `PATCH /me` | `{name}` | The user. Not a financial write. |
+
+`POST /onboarding/complete` body (RC6 `FinancialSetup`):
+
+```json
+{"name": "Darren", "balanceSen": 85000, "incomeSen": 120000, "incomeFrequency": "Monthly",
+ "essentialSen": 28000, "reserveSen": 10000,
+ "goalName": "Langkawi trip", "goalTerm": "Short-term", "goalTargetSen": 150000, "goalAllocationSen": 15000,
+ "goalDate": "2027-03-01",
+ "history": [{"name": "Campus Cafe", "amountSen": 1250, "type": "Expense", "category": "Food & Beverage",
+              "date": "2026-11-30", "note": "", "importFingerprint": "opaque"}],
+ "expectedRevision": 0}
+```
+
+- Amounts are 0–99,999,999,999 sen. `incomeFrequency` defaults to `Monthly`.
+- The goal is created only if `goalName` is non-blank and `goalTargetSen` > 0 (RC6 `hasGoal`). It becomes a
+  **pinned** plan with `reservedSen = goalAllocationSen`, which must not exceed the target.
+- History rows are saved as confirmed with `history: true` and source `TNG History Import`. They have **zero
+  cash effect** and are excluded from today/month totals. Each needs a real category (not Uncategorised).
+- `weekly` monthly equivalent: `(incomeSen × 52 + 6) ÷ 12` (integer), as in RC6.
+
+## Ledger (contract §04–05)
+
+**Record shape** (`LedgerRecord`):
+```json
+{"id": "uuid", "status": "confirmed", "name": "Lunch", "amountSen": 1250, "currency": "MYR",
+ "type": "Expense", "category": "Food & Beverage", "source": "Manual Entry", "date": "2026-12-02",
+ "note": "", "history": false, "duplicateResolved": false, "categoryStatus": "manual", "typeReview": false,
+ "hasImportFingerprint": false, "createdAt": "...", "updatedAt": "..."}
+```
+- Types, categories and sources are the exact RC6 strings (case-sensitive).
+- `importFingerprint` is accepted on create but **never returned**. Only `hasImportFingerprint` is shown.
+- `source` and the fingerprint cannot be changed after creation.
+- Editing the category sets `categoryStatus` to `manual`, so a manually corrected category is preserved.
+
+**Summary shape** (returned by every financial write): `{balanceSen, plannedSen, flexibleSen, todayExpenseSen,
+monthExpenseSen, monthIncomeSen, draftCount}`.
+- `planned = essentials + reserve + SUM(plan.reservedSen)`, including paused plans as in RC6. Subscription
+  reserves arrive with R7.
+- `flexible = balance − planned`, which may be negative.
+- Expense totals are **net**: Expense minus Refund.
+
+| Route | Body | Response |
+|---|---|---|
+| `GET /transactions` | query: `status` (`confirmed` default, or `draft`), `from` (inclusive), `to` (exclusive), `type`, `category`, `includeHistory` (default true), `cursor`, `limit` (≤200) | `{items, nextCursor}` + `revision`. Newest date first, null dates last. |
+| `POST /transactions` | record fields + `expectedRevision`; **Idempotency-Key** | `201 {record, summary}`. Saved **directly as confirmed**, like RC6 manual entry, and must be valid (422 + `fieldErrors` otherwise). |
+| `PATCH /transactions/{id}` | any record fields + `expectedRevision` | `{record, summary}`. The balance changes by the **difference** only. |
+| `GET /transactions/{id}/deletion-preview` | none | `{id, balanceBeforeSen, balanceAfterSen, balanceChangeSen}` + `revision` |
+| `DELETE /transactions/{id}?expectedRevision=n` | none | `{removedId, summary}`. A retry with the old revision gets 409, so nothing is reversed twice. |
+| `GET /drafts` | none | Drafts in arrival order, each `{draft, reviewStatus}`, where `reviewStatus` is `READY`, `NEEDS_REVIEW` or `POSSIBLE_DUPLICATE`. |
+| `POST /drafts` | record fields (+ optional `clientMutationId`, `importFingerprint`) + `expectedRevision`; **Idempotency-Key** | `201 {draft: {draft, reviewStatus}, clientMutationId, summary}`. May be incomplete. **No balance impact.** `409 EXACT_IMPORT_DUPLICATE` if the same source + fingerprint already exists. |
+| `PATCH /drafts/{id}` | any fields + `expectedRevision` | Same shape as `POST /drafts` |
+| `POST /drafts/{id}/keep-both` | `{expectedRevision}` | Resolves **only** the fuzzy-duplicate flag; validation still applies. |
+| `POST /drafts/confirm` | `{ids: [...], expectedRevision}`; **Idempotency-Key** | `{confirmed: [records], skipped: [{id, reason}], summary}`. Processed in the order given. Only `READY` drafts are confirmed, and **each keeps its id**. Skip reasons: `NEEDS_REVIEW`, `POSSIBLE_DUPLICATE`, `NOT_FOUND`. |
+| `DELETE /drafts/{id}?expectedRevision=n` | none | `{removedId, summary}` |
+| `POST /balance-adjustments` | `{correctedBalanceSen, reason (1–100), expectedRevision}` | `{adjustment: {id, deltaSen, reason, date, revision}, summary}`. `422 BALANCE_UNCHANGED` if it equals the current balance. Not income or spending. |
+| `GET /balance-adjustments` | `cursor`, `limit` | Paged correction history, newest first |
+
+- **Possible duplicate (RC6 `same`):** same trimmed lower-case name, amount, type and day, compared with
+  confirmed records and with drafts that arrived **earlier**.
+- **Ledger writes before onboarding** return `409 ONBOARDING_REQUIRED`.
+- **Not in R3:** `POST /transactions/import` (TNG import) is part of R7.

@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import my.unibudget.common.ApiException;
+import my.unibudget.common.ValidationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.ResponseEntity;
@@ -31,7 +32,15 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ApiError> api(ApiException e, HttpServletRequest req) {
-        return ResponseEntity.status(e.status()).body(ApiError.of(e.code(), e.getMessage(), RequestIds.of(req)));
+        Map<String, String> fields = e instanceof ValidationException v ? v.fieldErrors() : Map.of();
+        return ResponseEntity.status(e.status()).body(ApiError.of(e.code(), e.getMessage(), fields, RequestIds.of(req)));
+    }
+
+    /** A unique constraint fired (e.g. a concurrent duplicate import fingerprint): treat as a duplicate. */
+    @ExceptionHandler(org.springframework.dao.DuplicateKeyException.class)
+    public ResponseEntity<ApiError> duplicate(Exception e, HttpServletRequest req) {
+        return ResponseEntity.status(409).body(ApiError.of("DUPLICATE",
+                "This record already exists.", RequestIds.of(req)));
     }
 
     /** Bean-validation failures on a JSON body: 422 with one message per field. */

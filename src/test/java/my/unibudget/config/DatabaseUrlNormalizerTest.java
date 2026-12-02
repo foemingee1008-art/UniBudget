@@ -24,6 +24,16 @@ class DatabaseUrlNormalizerTest {
     }
 
     @Test
+    void passwordMayContainUrlSpecialCharacters() {
+        var c = DatabaseUrlNormalizer.convert(
+                "postgresql://postgres.ref:ab/c?d#e@f@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres");
+        assertThat(c.jdbcUrl()).isEqualTo(
+                "jdbc:postgresql://aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres?sslmode=require");
+        assertThat(c.username()).isEqualTo("postgres.ref");
+        assertThat(c.password()).isEqualTo("ab/c?d#e@f");
+    }
+
+    @Test
     void rejectsOtherSchemes() {
         assertThatThrownBy(() -> DatabaseUrlNormalizer.convert("mysql://u:p@h/db"))
                 .isInstanceOf(IllegalArgumentException.class);
