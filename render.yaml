@@ -1,0 +1,28 @@
+# Render Blueprint for the UniBudget staging backend (free plan).
+# Secrets are NOT stored here: "sync: false" makes Render ask for each value in its dashboard.
+services:
+  - type: web
+    name: unibudget-staging
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_USERNAME
+        sync: false
+      - key: DATABASE_PASSWORD
+        sync: false
+      - key: ILMU_API_KEY
+        sync: false
+      # Exact model ID still to be confirmed by the team (candidate: ILMU GLM 5.3 Flash).
+      - key: ILMU_MODEL
+        sync: false
