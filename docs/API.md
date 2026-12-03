@@ -261,6 +261,72 @@ ported from RC6 `report_logic.dart`.
 - Example (Supplement 09): cash 85,000, planned 53,000, flexible 32,000. Spending RM120 gives after 20,000,
   cashAfter 73,000 and plannedAfter 53,000.
 
+## Subscriptions (contract §07)
+
+Tracking a subscription never pays for, charges or cancels a real service. It only does two things: estimates
+the cost, and optionally reserves the next renewal.
+
+### `GET /subscriptions` (Bearer)
+Response `data`:
+`{subscriptions[], suggestions[], upcomingIds[], activeCount, unknownCycleCount, monthlySen, annualSen, reservedSen, renewalReminders}`.
+
+- **`subscriptions[]`:** each item is
+  `{id, name, amountSen, cycle, date?, reminder, reserve, active, annualSen?, reserveCounted}`.
+  - `cycle` is one of `Weekly | Monthly | Quarterly | Yearly | Unknown`.
+  - `annualSen` is amount × 52 / 12 / 4 / 1. It is `null` for `Unknown`.
+- **`monthlySen`:** round(annual of active subscriptions ÷ 12). `Unknown` cycles are left out of the estimate;
+  `unknownCycleCount` says how many there are.
+- **`reservedSen` (planned funds):** the eligible renewal reserves, which are added to `plannedSen` in every
+  summary. A renewal counts once when all of these hold:
+  - the subscription is active and `reserve` is on;
+  - its date is from today to today + 30 days;
+  - there is no confirmed non-history Expense with the same name (trimmed, lowercased, spaces collapsed), date
+    and amount. If that payment exists, the cash has already moved.
+- **`upcomingIds`:** active subscriptions with `reminder` on, due from today to today + 3 days, soonest first.
+  `renewalReminders` is the global switch. It is always `true` until preferences are built.
+- **`suggestions[]`:** `{id, name, amountSen, date, existingSubscriptionId?}`. These are confirmed, non-history
+  Expense payments whose name matches the RC6 detection words (Spotify, Netflix, Canva Pro, Google One,
+  iCloud, Microsoft 365, subscription, membership).
+  - Only one suggestion is shown per name.
+  - `id` is the payment's transaction id.
+  - Deleting the payment removes its suggestion. It never removes a tracked subscription.
+
+### `POST /subscriptions` (Bearer, `Idempotency-Key` required) → 201
+Request: `{name, amountSen, cycle, date?, reminder?, reserve?, expectedRevision}`.
+
+Response `data`: `{subscription, summary}`.
+
+The RC6 form rules return 422:
+- name is 1–80 characters and unique per user after normalising (`"This service is already tracked. Edit its
+  existing record."`);
+- amount is 1–99,999,999 sen;
+- the renewal date is not in the past;
+- `reminder` or `reserve` needs a date.
+
+### `PATCH /subscriptions/{id}` (Bearer)
+Send any of `name, amountSen, cycle, date, reminder, reserve, active`, plus `expectedRevision`.
+- Absent fields stay unchanged.
+- `"date": null` clears the date.
+- `{"active": false}` stops tracking. It does not cancel the real service.
+
+Response `data`: `{subscription, summary}`. There is no delete route; stop tracking with `active: false`, as RC6 does.
+
+### `POST /subscription-suggestions/{id}/resolve` (Bearer)
+Request: `{action: "track" | "ordinary" | "dismiss", details?, expectedRevision}`.
+- **`track`:** requires `details` (the same fields as `POST /subscriptions`). It saves the reviewed subscription
+  and replaces an existing one with the payment's name, as the RC6 review form does.
+- **`ordinary` / `dismiss`:** only remove the suggestion.
+
+The decision is stored, so the suggestion does not come back after a restart. A later payment with the same name
+is a new detection, as in RC6.
+
+Response `data`: `{subscriptions: <the GET overview>, summary}`. An id that is not a current suggestion returns 404.
+
+`/bootstrap` returns the same overview object in `subscriptions`.
+
+**Not built yet:** the RC6 draft-time choice (`stageChoice`). The app can resolve the suggestion after confirming
+the draft instead.
+
 ## AI gateway: ILMU (contract §10, ILMU spec v0.1)
 
 The ILMU key stays on the server (`ILMU_API_KEY`, model `ILMU_MODEL`, default `ilmu-glm-5.3-flash`). If the key
@@ -282,7 +348,7 @@ requestId, provider}`.
 - The reply language follows the question: English, Bahasa Melayu or Simplified Chinese.
 - A question like "What if I spend RM120?" returns the read-only scenario (flexible 32,000 → 20,000). No records
   are created.
-- `subscriptions` returns zeros until R7.
+- `subscriptions` reports the active count and the monthly and annual estimates from `GET /subscriptions`.
 
 ### `POST /ai/categorize` (Bearer, 60 per minute per user)
 Request: `{description (1–1000 chars), type, requestId?}`.

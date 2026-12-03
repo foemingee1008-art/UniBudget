@@ -38,7 +38,14 @@ public final class CopilotFacts {
 
     /** Everything the answer may use, read from one consistent snapshot. */
     public record Snapshot(LocalDate today, long cashSen, long plannedSen, long flexibleSen, int draftCount,
-                           List<LedgerRecord> recentRecords, List<FinancialPlan> plans, long monthlyIncomeSen) {
+                           List<LedgerRecord> recentRecords, List<FinancialPlan> plans, long monthlyIncomeSen,
+                           int activeSubscriptions, long subscriptionMonthlySen, long subscriptionAnnualSen) {
+
+        /** Snapshot without tracked subscriptions. */
+        public Snapshot(LocalDate today, long cashSen, long plannedSen, long flexibleSen, int draftCount,
+                        List<LedgerRecord> recentRecords, List<FinancialPlan> plans, long monthlyIncomeSen) {
+            this(today, cashSen, plannedSen, flexibleSen, draftCount, recentRecords, plans, monthlyIncomeSen, 0, 0, 0);
+        }
     }
 
     /** RC6 copilotRm: "RM1,234.50", negatives with a Unicode minus. */
@@ -112,13 +119,15 @@ public final class CopilotFacts {
                 return forecast(s, t);
             }
             case "subscriptions" -> {
-                // R7 (subscriptions) is not built: nothing is tracked on the server yet.
+                String monthly = rm(s.subscriptionMonthlySen());
+                int n = s.activeSubscriptions();
                 return new Reply(t.tr(
-                        "0 active tracked subscriptions. Estimated monthly cost: RM0.00. Unknown billing cycles are excluded from the estimate. Tracking does not cancel or pay a subscription.",
-                        "目前追踪 0 个有效订阅，估计每月 RM0.00。未知周期不计入估算。追踪不会付款或取消订阅。",
-                        "0 langganan aktif. Kos bulanan anggaran: RM0.00. Kitaran tidak diketahui dikecualikan. Tiada pembayaran atau pembatalan."),
+                        n + " active tracked subscriptions. Estimated monthly cost: " + monthly + ". Unknown billing cycles are excluded from the estimate. Tracking does not cancel or pay a subscription.",
+                        "目前追踪 " + n + " 个有效订阅，估计每月 " + monthly + "。未知周期不计入估算。追踪不会付款或取消订阅。",
+                        n + " langganan aktif. Kos bulanan anggaran: " + monthly + ". Kitaran tidak diketahui dikecualikan. Tiada pembayaran atau pembatalan."),
                         t.tr("Subscription cost", "订阅费用", "Kos langganan"),
-                        List.of(new Metric(t.tr("Monthly", "每月", "Bulanan"), 0), new Metric(t.tr("Annual", "每年", "Tahunan"), 0)),
+                        List.of(new Metric(t.tr("Monthly", "每月", "Bulanan"), s.subscriptionMonthlySen()),
+                                new Metric(t.tr("Annual", "每年", "Tahunan"), s.subscriptionAnnualSen())),
                         List.of(), List.of("subscriptions"), topic, true);
             }
             case "inbox" -> {

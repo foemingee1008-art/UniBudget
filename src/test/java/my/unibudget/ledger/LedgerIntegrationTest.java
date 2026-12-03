@@ -55,7 +55,7 @@ class LedgerIntegrationTest {
         ledger = new LedgerService(repo, summaries, revisions, profiles, clock);
         JsonMapper json = JsonMapper.builder().build();
         BootstrapService bootstrap = new BootstrapService(new AccountService(jdbc), profiles, repo, ledger,
-                new my.unibudget.plans.PlanService(plans, summaries, revisions, profiles), summaries, revisions, json);
+                new my.unibudget.plans.PlanService(plans, summaries, revisions, profiles), summaries, revisions, json, new my.unibudget.subscriptions.SubscriptionService(new my.unibudget.subscriptions.SubscriptionRepository(jdbc), summaries, revisions, profiles, clock));
         onboarding = new OnboardingService(profiles, plans, repo, revisions, bootstrap, json, clock);
     }
 

@@ -16,6 +16,8 @@ import my.unibudget.consistency.RevisionGuard;
 import my.unibudget.ledger.LedgerRepository;
 import my.unibudget.ledger.SummaryService;
 import my.unibudget.ledger.SummaryService.Summary;
+import my.unibudget.subscriptions.SubscriptionRepository;
+import my.unibudget.subscriptions.SubscriptionRules;
 import my.unibudget.plans.PlanRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -55,9 +57,12 @@ public class CopilotService {
     private final RevisionGuard revisions;
     private final JsonMapper json;
     private final Clock clock;
+    private final SubscriptionRepository subscriptions;
 
     public CopilotService(AiChatClient ai, SummaryService summaries, LedgerRepository ledger, PlanRepository plans,
-                          ProfileRepository profiles, RevisionGuard revisions, JsonMapper json, Clock clock) {
+                          ProfileRepository profiles, RevisionGuard revisions, JsonMapper json, Clock clock,
+                          SubscriptionRepository subscriptions) {
+        this.subscriptions = subscriptions;
         this.ai = ai;
         this.summaries = summaries;
         this.ledger = ledger;
@@ -79,10 +84,14 @@ public class CopilotService {
                                             String conversationId, String requestId) {
         LocalDate today = LocalDate.now(clock);
         Summary s = summaries.summary(userId);
+        List<SubscriptionRepository.Subscription> tracked = subscriptions.list(userId);
+        long annual = SubscriptionRules.annualSen(tracked);
         CopilotFacts.Snapshot snapshot = new CopilotFacts.Snapshot(today, s.balanceSen(), s.plannedSen(),
                 s.flexibleSen(), s.draftCount(),
                 ledger.confirmedDated(userId, today.withDayOfMonth(1).minusMonths(1), today.plusDays(1)),
-                plans.list(userId), profiles.profile(userId).monthlyIncomeSen());
+                plans.list(userId), profiles.profile(userId).monthlyIncomeSen(),
+                (int) tracked.stream().filter(SubscriptionRepository.Subscription::active).count(),
+                SubscriptionRules.monthlySen(annual), annual);
         CopilotFacts.Reply local = CopilotFacts.answer(question, topic, source, snapshot);
         long revision = revisions.current(userId);
 

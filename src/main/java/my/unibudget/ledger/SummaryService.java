@@ -3,6 +3,7 @@ package my.unibudget.ledger;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.UUID;
+import my.unibudget.subscriptions.SubscriptionRepository;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 
@@ -12,7 +13,7 @@ import org.springframework.stereotype.Service;
  *
  * <pre>
  * balance  = opening + SUM(confirmed cashDelta) - openingDelta + SUM(adjustments)
- * planned  = essentials + reserve + baseGoal + SUM(plan.reserved)          (+ subscription reserves in R7)
+ * planned  = essentials + reserve + baseGoal + SUM(plan.reserved) + eligible subscription renewal reserves
  * flexible = balance - planned            (negative allowed)
  * today / month expense = net expense (Expense - Refund) of dated, confirmed, non-history records
  * month income = Income of dated, confirmed, non-history records in the current month
@@ -41,6 +42,7 @@ public class SummaryService {
     /** Summary with today/month figures computed for {@code today} (the contract's optional {@code asOf}). */
     public Summary summary(UUID userId, LocalDate today) {
         LocalDate monthStart = today.withDayOfMonth(1);
+        long subscriptionReserve = SubscriptionRepository.reserveSen(jdbc, userId, today);
         return jdbc.sql("""
                 with p as (
                     select coalesce(opening_sen, 0) as opening, opening_delta_sen, essential_sen, reserve_sen, base_goal_sen
@@ -69,7 +71,7 @@ public class SummaryService {
                 .param("u", userId).param("today", today).param("monthStart", monthStart)
                 .query((rs, n) -> {
                     long balance = rs.getLong("balance");
-                    long planned = rs.getLong("planned");
+                    long planned = Math.addExact(rs.getLong("planned"), subscriptionReserve);
                     return new Summary(balance, planned, Math.subtractExact(balance, planned),
                             rs.getLong("today_expense"), rs.getLong("month_expense"), rs.getLong("month_income"),
                             rs.getInt("draft_count"));

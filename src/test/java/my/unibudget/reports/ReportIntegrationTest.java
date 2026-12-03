@@ -56,7 +56,7 @@ class ReportIntegrationTest {
         ledger = new LedgerService(ledgerRepo, summaries, revisions, profiles, clock);
         PlanService plans = new PlanService(planRepo, summaries, revisions, profiles);
         BootstrapService bootstrap = new BootstrapService(new AccountService(jdbc), profiles, ledgerRepo, ledger, plans,
-                summaries, revisions, JsonMapper.builder().build());
+                summaries, revisions, JsonMapper.builder().build(), new my.unibudget.subscriptions.SubscriptionService(new my.unibudget.subscriptions.SubscriptionRepository(jdbc), summaries, revisions, profiles, clock));
         onboarding = new OnboardingService(profiles, planRepo, ledgerRepo, revisions, bootstrap,
                 JsonMapper.builder().build(), clock);
         reports = new ReportService(summaries, ledgerRepo, planRepo, profiles, revisions, clock);

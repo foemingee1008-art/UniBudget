@@ -1,0 +1,169 @@
+# UniBudget backend: progress report for the frontend team
+
+**Date:** 3 December 2026. **Backend:** `main` (R6-A `ccf88b8`, plus subscriptions).
+
+**Follows:** RC6 handover: API contract v0.1, schema v0.1, ILMU spec v0.1 and Supplement 09.
+
+## 1. Summary
+
+- **Built:** the backend covers the contract's P0 account and core-data scope, including subscriptions, and the
+  P1 AI gateway. The exceptions are **import** and **password reset**; see section 6.
+- **Testing:** 105 automated tests pass, plus a manual live ILMU check.
+- **Staging:** the backend is live on staging for phone testing.
+- **Frontend:** no RC6 frontend file was changed.
+
+| Item | Value |
+|---|---|
+| Staging base URL | `https://unibudget-staging.onrender.com/api/v1` |
+| Health | `GET /api/v1/health` returns `{"data":{"status":"ok","database":"up"}}` |
+| Interactive docs (Swagger) | `https://unibudget-staging.onrender.com/swagger-ui.html` |
+| Integration notes | `docs/API.md` in the repository: every route, its fields, errors and examples |
+| Stack | Java 25, Spring Boot 4, PostgreSQL on Supabase, Supabase Auth, Flyway migrations |
+| Hosting | Render free plan (Singapore), deploys automatically from `main` |
+
+**Free plan behaviour:** the server sleeps after about 15 minutes idle, so the first request after that takes
+about a minute. Please allow for this in timeouts and the loading UI.
+
+## 2. Conventions the app must follow (contract §02)
+
+- **Auth:** send `Authorization: Bearer <accessToken>` on every route except register, login, refresh and
+  health.
+  - Tokens are Supabase-issued (ES256), and the server takes the user only from the token.
+  - Refresh with `POST /auth/refresh`.
+- **Success:** `{"data": ..., "revision": N}`. Use `revision` as `expectedRevision` on the next financial write.
+- **Error:** `{"error": {"code", "message", "fieldErrors", "requestId"}}`, plus an `X-Request-Id` header.
+
+  | Status | Meaning |
+  |---|---|
+  | 400 | Malformed request |
+  | 401 | Not signed in or invalid token |
+  | 404 | Not found, including other users' resources (never disclosed) |
+  | 409 | Stale revision or conflict |
+  | 422 | Validation failed |
+  | 429 | Rate limited |
+  | 503 | Service unavailable |
+
+- **Revision check:** every financial write takes `expectedRevision`. If it is stale, the server returns 409 and
+  changes nothing.
+- **Idempotency:** the `Idempotency-Key` header is required on these routes:
+  - creating transactions, drafts, adjustments and plans;
+  - `drafts/confirm`;
+  - `onboarding/complete`;
+  - `plans/{id}/allocate`.
+
+  The server remembers each key for 24 hours. A retry with the same key and body replays the first result.
+- **Money:** always integer **sen** (`amountSen`, `balanceSen` and so on). Never floats.
+
+## 3. Endpoints built (44 routes, all under `/api/v1`)
+
+| Area | Routes |
+|---|---|
+| Auth (§03) | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`; `GET /me`; `PATCH /me` |
+| Account and onboarding (§03, §06) | `GET /bootstrap`; `GET`/`PUT /onboarding/draft`; `POST /onboarding/complete`; `GET`/`PATCH /financial-profile` |
+| Ledger (§04–05) | `GET`/`POST /transactions`; `PATCH`/`DELETE /transactions/{id}`; `GET /transactions/{id}/deletion-preview` |
+| Drafts (§05) | `GET`/`POST /drafts`; `PATCH`/`DELETE /drafts/{id}`; `POST /drafts/{id}/keep-both`; `POST /drafts/confirm` (partial confirm) |
+| Balance corrections (§06) | `GET`/`POST /balance-adjustments` |
+| Plans (§07) | `GET`/`POST /plans`; `PATCH`/`DELETE /plans/{id}`; `POST /plans/{id}/priority` (pin, unpin, makeFirst, pause, resume); `POST /plans/{id}/allocate`; `POST /plans/{id}/release` |
+| Dashboard and reports (§08) | `GET /dashboard/summary`; `GET /reports`; `POST /reports/forecast`; `POST /what-if` |
+| Subscriptions (§07) | `GET`/`POST /subscriptions`; `PATCH /subscriptions/{id}`; `POST /subscription-suggestions/{id}/resolve` |
+| AI (§10) | `POST /ai/copilot`; `POST /ai/categorize` |
+| Ops | `GET /health` |
+
+## 4. How the protected requirements are enforced
+
+| Requirement | How the server enforces it |
+|---|---|
+| MYR stored as integer sen | Every amount column is `bigint` sen, and the API rejects decimals and floats. |
+| Only confirmed records affect balance and reports | Drafts and history records have zero cash effect. Balance = opening + Σ confirmed non-history deltas + Σ adjustments. |
+| Expected income is not cash | It is used only in forecast and what-if inputs and is never added to the balance. |
+| Flexible = balance − essentials − emergency reserve − plan reserves − eligible subscription reserves | Computed on the server from one consistent snapshot. Paused plans keep their reserve. A reserved renewal due within 30 days counts once, and stops counting when its exact payment is confirmed. A negative result is returned as-is. |
+| What-if is read-only | `/what-if`, `/reports/forecast` and `/ai/copilot` run in read-only transactions and never create records. |
+| AI never calculates or writes money | Copilot figures come from a server-side port of RC6 `LocalCopilot`, and ILMU only rewords the text. Any RM amount in ILMU's text that is not one of the computed figures makes the server fall back to its own text (`provider: "local"`). Categorize only suggests; nothing is saved. |
+| Privacy | The ILMU key exists only on the server. Prompts, replies and financial data are never logged, and long digit runs are masked before text is sent to ILMU. |
+| User isolation | Every query is scoped to the token's user, and other users' IDs return 404. |
+| Retries and concurrency | Profile row lock, `expectedRevision` check, one revision bump per write, and idempotency keys stored in the same transaction as the write. |
+
+The RC6 rules were ported from the Dart source rather than redesigned:
+
+- **Ledger:** `valid`, `same`, `match` and `status` (exact and possible duplicates, keep-both).
+- **Plans:** funding queue, pin, makeFirst and allocation limits.
+- **Subscriptions:** `nameKey`, annual and monthly estimates, renewal reserve window, upcoming reminders, and
+  detection with remembered decisions.
+- **Reports:** period totals, weekly bars, forecast coverage (85% / 115% band) and what-if modes. Dart's
+  half-away-from-zero rounding is kept.
+- **Copilot and categorize:** LocalCopilot (EN / BM / ZH, mutation refusal, topics) and `suggestLocalCategory`.
+
+## 5. Tests
+
+**105 automated tests, all passing.** The database tests run against a separate disposable Supabase test
+project, never production data.
+
+| Group | Tests | What they cover |
+|---|---|---|
+| Auth contract and token validation | 20 | Register, login, refresh, logout; ES256, issuer, audience and expiry checks |
+| Money and config | 7 | Sen parsing and formatting; database URL handling |
+| Consistency | 9 | Stale revision returns 409 with no change; idempotent replay; cross-user 404 |
+| Ledger | 16 | Contract vectors: 85,000 → 83,750 → 83,500 → 85,000; refund and transfer; drafts have no effect until confirmed; duplicates |
+| Plans | 12 | Planned 53,000 / flexible 32,000; allocating 1,000 gives flexible 31,000 with cash unchanged; queue, pin and pause |
+| Reports | 14 | Totals, weekly bars, forecast, all what-if modes; Supplement 09: RM120 spend gives flexible 32,000 → 20,000 |
+| Subscriptions | 13 | Cost estimates; a reserved renewal lowers flexible but not cash; no double count after payment; unique names; suggestions remembered after resolving; PATCH parsing |
+| AI | 14 | Rules first; strict category parse; Transfer and Income guards; invented-amount rejection; fallback; languages |
+
+A manual live check (`IlmuLiveCheck`, run only with `ILMU_LIVE=1`) called the real ILMU API
+(`ilmu-glm-5.3-flash`) with synthetic data:
+
+- "Kedai Runcit Ah Seng" was categorised as Daily Essentials.
+- The copilot's reworded answer passed the amount guard.
+
+## 6. Not built yet: open items
+
+### Contract P0 items still missing (needed for full parity)
+
+1. **`POST /transactions/import`** (TNG history import, §05). The contract marks this P0. It needs an agreed
+   opaque, stable fingerprint strategy (§05 asks to agree on this before migration).
+2. **Password reset** (`POST /auth/password-reset` and `/confirm`). These need the Supabase email flow and a
+   deep link back into the app.
+
+### P2 / optional (not started)
+
+- `GET`/`PATCH /preferences`; `bootstrap.preferences` is `null`, so please use the app defaults.
+- `POST`/`GET /support/tickets`, with image upload.
+- `PUT /me/avatar`.
+- AI conversation history and feedback: `GET`/`DELETE /ai/conversations`, `POST /ai/conversations/{id}/feedback`.
+
+### Supplement 09 voice and receipt routes (`/ai/voice/*`, `/ai/receipt/extract`): waiting on a decision
+
+These move voice and scanning off the device, which the current scope keeps on the phone. Before building them we
+need:
+
+- **(a)** agreement to change that scope;
+- **(b)** ILMU's speech model (`ilmu-asr-v4.2`) request format, which is not in the docs we have;
+- **(c)** acceptance of pay-as-you-go cost for vision and speech;
+- **(d)** the mandatory batch-blocking review gate for ambiguous amounts.
+
+### Decisions or actions needed from you
+
+- **Old test data:** the pre-RC6 tables still hold 8 old test rows, already backed up. We will delete them only
+  with your written OK; see `docs/TEST_DATA_RESET_PROPOSAL.md`.
+- **Wire values:** please confirm whether the app sends the language preference as labels ("English", "Bahasa
+  Melayu", Chinese) or as codes (`en` / `ms` / `zh`) when preferences are added.
+- **Priority:** which of the remaining P0 items you need first for integration: import or password reset.
+
+## 7. Implementation choices within the contract
+
+- **Registration:** if email confirmation is turned on in Supabase, registration returns
+  `422 EMAIL_CONFIRMATION_REQUIRED`, because no session is issued. Confirmation is currently off.
+- **Pre-RC6 accounts:** accounts created before RC6 get their RC6 rows on first login and start onboarding at
+  step 1.
+- **Subscription details:**
+  - `GET /subscriptions` and `bootstrap.subscriptions` return one overview object (tracked list, suggestions
+    and estimates), not a bare list.
+  - Suggestion ids are the payment's transaction id.
+  - The RC6 draft-time choice (`stageChoice`) is not built; resolve the suggestion after confirming instead.
+- **Additive response fields:**
+  - `/ai/copilot` adds `provider` (`ilmu` or `local`).
+  - `/ai/categorize` adds `source` (`rules`, `ilmu` or `none`).
+- **AI rate limits:** 20 copilot and 60 categorize requests per minute per user. ILMU outages never surface as
+  errors; the routes fall back to the local logic.
+- **Without an ILMU key:** if no key is configured on the server, both AI routes work using the local RC6 logic
+  only.
