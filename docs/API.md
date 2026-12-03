@@ -260,3 +260,40 @@ ported from RC6 `report_logic.dart`.
 - Negative flexible values stay negative.
 - Example (Supplement 09): cash 85,000, planned 53,000, flexible 32,000. Spending RM120 gives after 20,000,
   cashAfter 73,000 and plannedAfter 53,000.
+
+## AI gateway: ILMU (contract §10, ILMU spec v0.1)
+
+The ILMU key stays on the server (`ILMU_API_KEY`, model `ILMU_MODEL`, default `ilmu-glm-5.3-flash`). If the key
+is blank, both routes still work using the local RC6 logic. AI output never writes data, and prompts and replies
+are never logged.
+
+### `POST /ai/copilot` (Bearer, 20 per minute per user)
+Request: `{question (1–2000 chars), topic?, source?, now?, conversationId?, requestId?}`.
+`topic` is one of `overview | scenario | spending | goals | forecast | subscriptions | inbox`, default `overview`.
+
+Response `data`: `{text, title, metrics[{label, sen}], bars[{label, sen}], links[], topic, conversationId,
+requestId, provider}`.
+- All numbers come from the server's RC6 LocalCopilot port, using the same summary as `/dashboard/summary`.
+- ILMU may only reword `text`. The ILMU text is used only if every RM amount in it is one of the computed facts,
+  it is not empty, it is at most 2000 characters, and it has no JSON, code or links.
+  Otherwise the deterministic text is returned and `provider` is `"local"`.
+- Questions asking to change data (add, delete, edit, confirm and similar) get a fixed refusal without calling
+  ILMU.
+- The reply language follows the question: English, Bahasa Melayu or Simplified Chinese.
+- A question like "What if I spend RM120?" returns the read-only scenario (flexible 32,000 → 20,000). No records
+  are created.
+- `subscriptions` returns zeros until R7.
+
+### `POST /ai/categorize` (Bearer, 60 per minute per user)
+Request: `{description (1–1000 chars), type, requestId?}`.
+
+Response `data`: `{category | null, source: "rules" | "ilmu" | "none", requestId}`.
+- The RC6 keyword rules run first. ILMU is asked only for `Expense` and `Refund` when the rules don't resolve, and
+  has a 5-second deadline.
+- `Transfer` always returns `null`. `Income` only returns `Allowance`, and only from the rules.
+- The ILMU reply must be exactly `{"category": "<RC6 category>"}`. Anything else becomes `null`.
+- Digit runs of 6 or more are masked before the description leaves the server.
+- This is a suggestion for the user's review. The client saves a category only through the normal ledger routes.
+
+Errors: 422 `VALIDATION_FAILED`, 429 `RATE_LIMITED`. ILMU outages never surface as errors; the routes fall back as
+described above.

@@ -38,7 +38,7 @@ unibudget:
   ilmu:
     base-url: ${ILMU_BASE_URL:https://api.ilmu.ai/v1}
     api-key: ${ILMU_API_KEY:}
-    model: ${ILMU_MODEL:ilmu-mini-v3.3}
+    model: ${ILMU_MODEL:ilmu-glm-5.3-flash}
     timeout: 20s
 
 logging:
