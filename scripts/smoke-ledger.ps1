@@ -1,5 +1,5 @@
 <#
-  UniBudget R2+R3 live smoke test: onboarding, ledger, drafts, duplicates, revision and idempotency.
+  UniBudget R2-R4 live smoke test: onboarding, ledger, drafts, duplicates, plans, revision and idempotency.
   Run:  powershell -ExecutionPolicy Bypass -File "C:\Users\MINGEE\IdeaProjects\UniBudget\scripts\smoke-ledger.ps1"
   Uses a TEST account. Prints only PASS/FAIL lines, never the password or tokens.
   If the account is not onboarded yet, it onboards it with demo numbers (RM850 cash, RM280 essentials,
@@ -44,7 +44,7 @@ function NewKey { "smoke-" + [guid]::NewGuid().ToString() }
 function Today { (Get-Date).ToString("yyyy-MM-dd") }
 function Rev { (Call GET "/financial-profile").Json.revision }
 
-Write-Host "UniBudget R2+R3 smoke test against $BaseUrl" -ForegroundColor Cyan
+Write-Host "UniBudget R2-R4 smoke test against $BaseUrl" -ForegroundColor Cyan
 Report "health" ((Call GET "/health").Status -eq 200)
 
 $email = Read-Host "Test account email"
@@ -135,6 +135,34 @@ $null = Call DELETE "/drafts/$($ids[2])`?expectedRevision=$(Rev)"
 $null = Call DELETE "/transactions/$($ids[0])`?expectedRevision=$(Rev)"
 $end = Call GET "/bootstrap"
 Report "cleanup restores balance and inbox" ($end.Json.data.summary.balanceSen -eq $base -and $end.Json.data.summary.draftCount -eq 0)
+
+# ---- R4: plans ----
+$plansBefore = (Call GET "/plans").Json.data
+$cp = Call POST "/plans" @{ name = "Smoke concert"; term = "Long-term"; targetSen = 20000; priorSen = 0; date = "2027-06-01"; pinned = $false; expectedRevision = (Rev) } (NewKey)
+$smoke = $cp.Json.data.plans | Where-Object { $_.name -eq "Smoke concert" }
+Report "create plan" ($cp.Status -eq 201 -and $smoke -and $cp.Json.data.summary.balanceSen -eq $base)
+$leader = $cp.Json.data.plans | Where-Object { $_.status -eq "FUNDING_NEXT" } | Select-Object -First 1
+if ($leader -and $leader.id -ne $smoke.id) {
+    $tooMuch = Call POST "/plans/$($smoke.id)/allocate" @{ amountSen = 100; expectedRevision = (Rev) } (NewKey)
+    Report "non-leader cannot receive funds" ($tooMuch.Status -eq 422 -and $tooMuch.Json.error.code -eq "ALLOCATION_LIMIT_EXCEEDED")
+}
+$flexBefore = (Call GET "/bootstrap").Json.data.summary.flexibleSen
+$pin = Call POST "/plans/$($smoke.id)/priority" @{ action = "pin"; expectedRevision = (Rev) }
+$smokeNow = $pin.Json.data.plans | Where-Object { $_.id -eq $smoke.id }
+Report "pin plan" ($pin.Status -eq 200 -and $smokeNow.pinned)
+if ($smokeNow.status -eq "FUNDING_NEXT" -and $smokeNow.allocationLimitSen -ge 100) {
+    $al = Call POST "/plans/$($smoke.id)/allocate" @{ amountSen = 100; expectedRevision = (Rev) } (NewKey)
+    Report "allocate 100 lowers flexible, not cash" ($al.Status -eq 200 -and $al.Json.data.summary.flexibleSen -eq ($flexBefore - 100) -and $al.Json.data.summary.balanceSen -eq $base)
+}
+$del = Call DELETE "/plans/$($smoke.id)`?expectedRevision=$(Rev)"
+Report "delete plan releases funds" ($del.Status -eq 200 -and $del.Json.data.summary.flexibleSen -eq $flexBefore -and $del.Json.data.summary.balanceSen -eq $base)
+# restore the onboarding goal's pin if this test unpinned it
+foreach ($p in $plansBefore) {
+    if ($p.pinned) {
+        $now = (Call GET "/plans").Json.data | Where-Object { $_.id -eq $p.id }
+        if ($now -and -not $now.pinned) { $null = Call POST "/plans/$($p.id)/priority" @{ action = "pin"; expectedRevision = (Rev) } }
+    }
+}
 
 $page = Call GET "/transactions?limit=1&includeHistory=true"
 # Note: an empty array is "falsy" in PowerShell, so check that the property exists rather than its value.

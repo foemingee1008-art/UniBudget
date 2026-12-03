@@ -9,7 +9,8 @@ implementation makes a choice the contract leaves open. Interactive docs, always
 | R1 Foundations: auth, envelope, errors, revision/idempotency infrastructure | **Live** |
 | R2 `/me`, `/bootstrap`, onboarding draft/complete, `/financial-profile` | **Live (local)** |
 | R3 ledger: `/transactions`, `/drafts`, `/balance-adjustments` | **Live (local)** |
-| R4 plans · R5 dashboard/reports/what-if · R6 `/ai/*` | Planned |
+| R4 plans: `/plans` | **Live (local)** |
+| R5 dashboard/reports/what-if · R6 `/ai/*` | Planned |
 
 Base URL: local `http://localhost:8080/api/v1`; staging URL to follow.
 
@@ -180,3 +181,39 @@ monthExpenseSen, monthIncomeSen, draftCount}`.
   confirmed records and with drafts that arrived **earlier**.
 - **Ledger writes before onboarding** return `409 ONBOARDING_REQUIRED`.
 - **Not in R3:** `POST /transactions/import` (TNG import) is part of R7.
+
+## Plans (contract §07)
+
+Reservations set aside existing cash for a goal. They are **not transactions**, and creating, allocating,
+releasing or deleting a plan never changes `balanceSen`.
+
+**Plan shape** (in RC6 funding order):
+```json
+{"id": "uuid", "name": "Langkawi trip", "term": "Short-term", "targetSen": 150000, "priorSen": 0,
+ "reservedSen": 15000, "date": "2027-03-01", "pinned": true, "rank": 1, "paused": false,
+ "savedSen": 15000, "remainingSen": 135000, "done": false, "percent": 10,
+ "queueRank": 1, "status": "FUNDING_NEXT", "allocationLimitSen": 32000}
+```
+- `status` is one of `COMPLETED`, `PAUSED`, `FUNDING_NEXT` or `WAITING`.
+- `queueRank` is 0 when the plan is paused or completed.
+- **Queue order (RC6):** paused and completed plans are excluded. Pinned plans come first, ordered by `rank`;
+  the rest follow by date (no date last), then by id.
+- **Allocation:** only the queue leader can receive funds, up to `min(remaining, flexible)`, which is
+  `allocationLimitSen`. Every other plan has a limit of 0.
+- **Planned funds** count the `reservedSen` of every plan, including paused ones, as RC6 does.
+
+| Route | Body | Response |
+|---|---|---|
+| `GET /plans` | none | List of plans + `revision` |
+| `POST /plans` | `{name, term, targetSen, priorSen, date, pinned, expectedRevision}`; **Idempotency-Key** | `201 {plans, summary}`. Needs a name (1–80 characters), `targetSen` > 0, `priorSen` ≤ target and a date. |
+| `PATCH /plans/{id}` | any of those fields + `expectedRevision` | `{plans, summary}`. `priorSen + reservedSen` must not exceed the target. Changing `term` unpins first. |
+| `POST /plans/{id}/priority` | `{action, expectedRevision}`, where `action` is `pin`, `unpin`, `makeFirst`, `pause` or `resume` | `{plans, summary}`. **Never moves money between plans.** See the notes below. |
+| `POST /plans/{id}/allocate` | `{amountSen, expectedRevision}`; **Idempotency-Key** | `{plans, summary}`, or `422 ALLOCATION_LIMIT_EXCEEDED` when 0 < amount ≤ `allocationLimitSen` is not met |
+| `POST /plans/{id}/release` | `{expectedRevision}` | `{plans, summary}`. `reservedSen` goes back to 0. |
+| `DELETE /plans/{id}?expectedRevision=n` | none | `{removedId, plans, summary}`. The reservation is released. |
+
+- **`pin`:** only one plan per term can be pinned. Pinning a plan takes over the rank of the plan pinned before
+  it in the same term, and that plan is unpinned.
+- **`makeFirst`:** works only on a pinned, active plan. That plan gets rank 1 and the other pinned plans shift
+  down.
+- **The onboarding goal** becomes a pinned plan with rank 1.

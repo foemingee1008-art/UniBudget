@@ -13,8 +13,8 @@ import my.unibudget.ledger.LedgerService.AdjustmentView;
 import my.unibudget.ledger.LedgerService.DraftView;
 import my.unibudget.ledger.SummaryService;
 import my.unibudget.ledger.SummaryService.Summary;
-import my.unibudget.plans.PlanRepository;
-import my.unibudget.plans.PlanRepository.FinancialPlan;
+import my.unibudget.plans.PlanService;
+import my.unibudget.plans.PlanService.PlanView;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,13 +34,13 @@ public class BootstrapService {
     private final ProfileRepository profiles;
     private final LedgerRepository ledger;
     private final LedgerService ledgerService;
-    private final PlanRepository plans;
+    private final PlanService plans;
     private final SummaryService summaries;
     private final RevisionGuard revisions;
     private final JsonMapper json;
 
     public BootstrapService(AccountService accounts, ProfileRepository profiles, LedgerRepository ledger,
-                            LedgerService ledgerService, PlanRepository plans, SummaryService summaries,
+                            LedgerService ledgerService, PlanService plans, SummaryService summaries,
                             RevisionGuard revisions, JsonMapper json) {
         this.json = json;
         this.accounts = accounts;
@@ -60,7 +60,7 @@ public class BootstrapService {
     public record Snapshot(UserView user, FinancialProfile financialProfile,
                            OnboardingService.DraftView onboardingDraft, Summary summary,
                            List<LedgerRecord> records, boolean recordsTruncated, List<DraftView> drafts,
-                           List<FinancialPlan> plans, List<AdjustmentView> adjustments,
+                           List<PlanView> plans, List<AdjustmentView> adjustments,
                            List<Object> subscriptions, Object preferences) {
     }
 
@@ -88,7 +88,7 @@ public class BootstrapService {
                 truncated ? records.subList(0, MAX_RECORDS) : records,
                 truncated,
                 ledgerService.draftViews(userId),
-                plans.list(userId),
+                plans.views(userId),
                 profiles.adjustments(userId, 0, 200),
                 List.of(),
                 null);
