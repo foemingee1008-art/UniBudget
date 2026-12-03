@@ -35,7 +35,11 @@ public class SummaryService {
     }
 
     public Summary summary(UUID userId) {
-        LocalDate today = LocalDate.now(clock);
+        return summary(userId, LocalDate.now(clock));
+    }
+
+    /** Summary with today/month figures computed for {@code today} (the contract's optional {@code asOf}). */
+    public Summary summary(UUID userId, LocalDate today) {
         LocalDate monthStart = today.withDayOfMonth(1);
         return jdbc.sql("""
                 with p as (

@@ -10,9 +10,10 @@ implementation makes a choice the contract leaves open. Interactive docs, always
 | R2 `/me`, `/bootstrap`, onboarding draft/complete, `/financial-profile` | **Live (local)** |
 | R3 ledger: `/transactions`, `/drafts`, `/balance-adjustments` | **Live (local)** |
 | R4 plans: `/plans` | **Live (local)** |
-| R5 dashboard/reports/what-if · R6 `/ai/*` | Planned |
+| R5 `/dashboard/summary`, `/reports`, `/reports/forecast`, `/what-if` | **Live (local)** |
+| R6 `/ai/*` | Planned |
 
-Base URL: local `http://localhost:8080/api/v1`; staging URL to follow.
+Base URL: staging `https://unibudget-staging.onrender.com/api/v1` (free server: sleeps after 15 minutes idle, so allow ~60 s for the first request); local `http://localhost:8080/api/v1`.
 
 ## Conventions (contract §02)
 
@@ -217,3 +218,45 @@ releasing or deleting a plan never changes `balanceSen`.
 - **`makeFirst`:** works only on a pinned, active plan. That plan gets rank 1 and the other pinned plans shift
   down.
 - **The onboarding goal** becomes a pinned plan with rank 1.
+
+## Dashboard, reports, forecast and what-if (contract §08)
+
+All of these are **read-only**: the database transaction itself is read-only, so a report or what-if can
+never change data. Each returns `revision` so the app can tell which snapshot it describes. The rules are
+ported from RC6 `report_logic.dart`.
+
+| Route | Request | Response `data` |
+|---|---|---|
+| `GET /dashboard/summary` | optional `asOf=YYYY-MM-DD` (not in the future) | `{balanceSen, plannedSen, flexibleSen, todayExpenseSen, monthExpenseSen, monthIncomeSen, draftCount}`. `asOf` changes only the today/month figures. |
+| `GET /reports` | optional `month=YYYY-MM` (default: current month) | `{month, totals, weekly: [{start, endExclusive, totals}], previousMonthExpensesSen, expenseChangePercent}` |
+| `POST /reports/forecast` | `{days: 7, 30 or 90, expectedIncomeSen?, expectedOutflowSen?}` | `{days, coverage, available, balanceSen, incomeSen, outflowSen, expectedSen, lowSen, highSen}` |
+| `POST /what-if` | `{mode: "Spending", "Plans", "Income" or "Recurring", amountSen ≥ 0}` | `{mode, amountSen, beforeSen, afterSen, cashAfterSen, plannedAfterSen, allocatedSen, unallocatedSen, futureDeltaSen, futureEventDeltaSen, flexibleAfterEventSen, goals: [{planId, name, allocatedSen, beforeFundingSen, afterFundingSen, additionalGapSen}]}` |
+
+**Report rules.**
+- `totals` holds `{grossSen, refundsSen, expensesSen, incomeSen, cashFlowSen, count, remainingPercent,
+  categories: [{category, grossSen}]}`.
+- `expensesSen` = gross − refunds, and `cashFlowSen` = income − expenses.
+- `categories` are **gross expense** amounts, largest first.
+- Transfers aren't counted, and history rows are ignored.
+- `remainingPercent` = round(cash flow × 100 / income), or `null` when income is 0.
+- The current month stops after today. Weeks are 7-day buckets starting on the 1st.
+- `expenseChangePercent` is `null` when the previous month has no expenses or the current month has no records.
+
+**Forecast rules.**
+- Based on the last 30 days (today − 29 to today) of Expense and Refund records.
+- `coverage` = number of days since the earliest such record, plus 1.
+- An automatic outflow needs `coverage` ≥ 7 and non-negative net spending. Otherwise `outflowSen` is `null` and
+  `available` is false, never a fake zero.
+- `expectedSen` = balance + income − outflow. `lowSen` uses 115% of outflow and `highSen` uses 85%.
+- If `expectedIncomeSen` is omitted, it defaults to the profile's monthly income × days ÷ 30 (rounded), as RC6 does.
+- This is a scenario estimate, not a probability.
+
+**What-if modes.**
+- `Spending` lowers projected cash and flexible funds.
+- `Plans` fills the funding queue from flexible funds only, so cash is unchanged and anything left over is
+  `unallocatedSen`.
+- `Income` and `Recurring` are future events: today's figures stay the same, and `flexibleAfterEventSen` shows
+  the effect.
+- Negative flexible values stay negative.
+- Example (Supplement 09): cash 85,000, planned 53,000, flexible 32,000. Spending RM120 gives after 20,000,
+  cashAfter 73,000 and plannedAfter 53,000.

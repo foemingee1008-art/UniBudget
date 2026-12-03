@@ -103,6 +103,14 @@ public class LedgerRepository {
                 .query(LedgerRepository::map).list();
     }
 
+    /** Confirmed, dated, non-history records with {@code from <= date < to} (report and forecast input). */
+    public List<LedgerRecord> confirmedDated(UUID userId, LocalDate from, LocalDate to) {
+        return jdbc.sql("select " + COLUMNS + " from ledger_records where user_id = :u and status = 'confirmed'"
+                        + " and not history and date is not null and date >= :from and date < :to order by date, id")
+                .param("u", userId).param("from", from).param("to", to)
+                .query(LedgerRepository::map).list();
+    }
+
     public boolean fingerprintTaken(UUID userId, String source, String fingerprint) {
         return jdbc.sql("select exists(select 1 from ledger_records where user_id = :u and source = :s"
                         + " and import_fingerprint = :fp)")
