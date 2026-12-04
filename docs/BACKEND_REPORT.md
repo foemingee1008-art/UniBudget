@@ -8,9 +8,9 @@
 
 - **Built:** the backend covers **all P0 items in the contract** (accounts with password reset, onboarding, ledger,
   TNG history import, plans, subscriptions), the P1 AI gateway, and the **P2 / optional** routes (preferences,
-  profile picture, support tickets, AI conversation history). Only the Supplement 09 voice and receipt routes are
-  left, waiting on a decision; see section 6.
-- **Testing:** 117 automated tests pass, plus a manual live ILMU check.
+  profile picture, support tickets, AI conversation history) and the **Supplement 09 voice and receipt routes**
+  (option B; see section 6).
+- **Testing:** 133 automated tests pass, plus a manual live ILMU check.
 - **Staging:** the backend is live on staging for phone testing.
 - **Frontend:** no RC6 frontend file was changed.
 
@@ -56,7 +56,7 @@ about a minute. Please allow for this in timeouts and the loading UI.
   The server remembers each key for 24 hours. A retry with the same key and body replays the first result.
 - **Money:** always integer **sen** (`amountSen`, `balanceSen` and so on). Never floats.
 
-## 3. Endpoints built (56 routes, all under `/api/v1`)
+## 3. Endpoints built (59 routes, all under `/api/v1`)
 
 | Area | Routes |
 |---|---|
@@ -70,6 +70,7 @@ about a minute. Please allow for this in timeouts and the loading UI.
 | Subscriptions (§07) | `GET`/`POST /subscriptions`; `PATCH /subscriptions/{id}`; `POST /subscription-suggestions/{id}/resolve` |
 | More (§09) | `GET`/`PATCH /preferences`; `PUT`/`GET /me/avatar`; `POST`/`GET /support/tickets` |
 | AI (§10) | `POST /ai/copilot`; `POST /ai/categorize`; `GET /ai/conversations`; `DELETE /ai/conversations/{id}`; `POST /ai/conversations/{id}/feedback` |
+| AI capture (Supplement 09 option B) | `POST /ai/voice/transcribe`; `POST /ai/voice/extract`; `POST /ai/receipt/extract` |
 | Ops | `GET /health` |
 
 ## 4. How the protected requirements are enforced
@@ -81,8 +82,8 @@ about a minute. Please allow for this in timeouts and the loading UI.
 | Expected income is not cash | It is used only in forecast and what-if inputs and is never added to the balance. |
 | Flexible = balance − essentials − emergency reserve − plan reserves − eligible subscription reserves | Computed on the server from one consistent snapshot. Paused plans keep their reserve. A reserved renewal due within 30 days counts once, and stops counting when its exact payment is confirmed. A negative result is returned as-is. |
 | What-if is read-only | `/what-if`, `/reports/forecast` and `/ai/copilot` run in read-only transactions and never create records. |
-| AI never calculates or writes money | Copilot figures come from a server-side port of RC6 `LocalCopilot`, and ILMU only rewords the text. Any RM amount in ILMU's text that is not one of the computed figures makes the server fall back to its own text (`provider: "local"`). Categorize only suggests; nothing is saved. |
-| Privacy | The ILMU key exists only on the server. Prompts, replies and financial data are never logged, and long digit runs are masked before text is sent to ILMU. |
+| AI never calculates or writes money | Copilot figures come from a server-side port of RC6 `LocalCopilot`, and ILMU only rewords the text. Any RM amount in ILMU's text that is not one of the computed figures makes the server fall back to its own text (`provider: "local"`). Categorize only suggests; nothing is saved. Voice and receipt extraction only return drafts; amounts are checked and totals recomputed in code. |
+| Privacy | The ILMU key exists only on the server. Prompts, replies, images, audio, transcripts and financial data are never logged or stored, and long digit runs are masked before text is sent to ILMU. |
 | User isolation | Every query is scoped to the token's user, and other users' IDs return 404. |
 | Retries and concurrency | Profile row lock, `expectedRevision` check, one revision bump per write, and idempotency keys stored in the same transaction as the write. |
 
@@ -98,7 +99,7 @@ The RC6 rules were ported from the Dart source rather than redesigned:
 
 ## 5. Tests
 
-**117 automated tests, all passing.** The database tests run against a separate disposable Supabase test
+**133 automated tests, all passing.** The database tests run against a separate disposable Supabase test
 project, never production data.
 
 | Group | Tests | What they cover |
@@ -113,6 +114,7 @@ project, never production data.
 | More tab | 4 | Preference defaults, validation and the renewal switch; avatar accepts only real JPG/PNG (content-checked), private per user; ticket rules (kind, lengths, max 3 images, content check), owner-only listing, daily limit |
 | AI history | 2 | Turns saved per conversation without changing the revision; owner-only access, feedback and delete; 30-day expiry and purge |
 | AI | 14 | Rules first; strict category parse; Transfer and Income guards; invented-amount rejection; fallback; languages |
+| Voice and receipt capture | 16 | Supplement 09 I-04: "RM15 or RM50" keeps amount null with both candidates, total 400, whole batch blocked; clean control; count and total mismatches; MYR only; future dates; category mapping; malformed answers rejected (fractions, strings, extra or missing keys); RC6 local parser fallback; V01 date ambiguity, V03 arithmetic, V04 null total, V05 rejection; audio format detection |
 
 A manual live check (`IlmuLiveCheck`, run only with `ILMU_LIVE=1`) called the real ILMU API
 (`ilmu-glm-5.3-flash`) with synthetic data:
@@ -120,7 +122,7 @@ A manual live check (`IlmuLiveCheck`, run only with `ILMU_LIVE=1`) called the re
 - "Kedai Runcit Ah Seng" was categorised as Daily Essentials.
 - The copilot's reworded answer passed the amount guard.
 
-## 6. Not built yet: open items
+## 6. Open items
 
 ### Contract P0 items
 
@@ -133,15 +135,23 @@ All built (see section 3). Decisions taken by our team:
 - Images (avatar and ticket screenshots) are stored in the database.
 - Copilot history is kept on the server for 30 days.
 
-### Supplement 09 voice and receipt routes (`/ai/voice/*`, `/ai/receipt/extract`): waiting on a decision
+### Supplement 09 voice and receipt routes: built (option B)
 
-These move voice and scanning off the device, which the current scope keeps on the phone. Before building them we
-need:
+Our team approved option B. See `docs/API.md`, section "Voice and receipt capture", for the full shapes.
 
-- **(a)** agreement to change that scope;
-- **(b)** ILMU's speech model (`ilmu-asr-v4.2`) request format, which is not in the docs we have;
-- **(c)** acceptance of pay-as-you-go cost for vision and speech;
-- **(d)** the mandatory batch-blocking review gate for ambiguous amounts.
+- **Flow:** record → `POST /ai/voice/transcribe` → the user edits the transcript → `POST /ai/voice/extract` →
+  review sheet → `POST /drafts` (+ `/drafts/confirm`). Scan: `POST /ai/receipt/extract` → review sheet →
+  `/drafts`.
+- **Nothing is saved by these routes.** Images, audio and transcripts are not stored or logged.
+- **What the app needs to do:**
+  - If `batchBlocked` is true, disable confirming every draft from that response until the user fixes
+    `blockReasons`. RC6's `commitRecorderRecords` confirms ready drafts straight away, so it must check this flag.
+  - Never pick one of `candidateAmountsSen` automatically.
+  - `type` comes back `null`; ask the user to choose it (a draft without a type is saved as Expense).
+  - Highlight `uncertainFields`; show `limitations` for scans.
+  - On `503 AI_UNAVAILABLE`, offer manual entry (or typing the text).
+- **Cost:** about RM0.004 per scan and RM0.003 per transcription, paid from the ILMU pay-as-you-go balance.
+  Per-user limits: 10 scans, 10 transcriptions and 20 extractions per minute.
 
 ### Decisions or actions needed from you
 

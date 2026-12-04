@@ -9,18 +9,18 @@ import org.springframework.web.multipart.MultipartFile;
  * RC6 FeedbackAttachment rules (more_logic.dart): JPG/JPEG/PNG, more than 0 bytes and at most 5 MiB. The server
  * also checks the actual file content (magic bytes), not just the name, as the contract requires.
  */
-final class Images {
+public final class Images {
 
-    static final int MAX_BYTES = 5 * 1024 * 1024;
+    public static final int MAX_BYTES = 5 * 1024 * 1024;
 
     private Images() {
     }
 
-    record Image(String fileName, String contentType, byte[] data) {
+    public record Image(String fileName, String contentType, byte[] data) {
     }
 
     /** @return the checked image, or null if it is not an accepted JPG/PNG within the size limit */
-    static Image check(MultipartFile file) {
+    public static Image check(MultipartFile file) {
         if (file == null || file.isEmpty() || file.getSize() > MAX_BYTES) {
             return null;
         }
@@ -39,7 +39,7 @@ final class Images {
     }
 
     /** image/jpeg or image/png from the first bytes, else null. */
-    static String detect(byte[] d) {
+    public static String detect(byte[] d) {
         if (d.length >= 3 && (d[0] & 0xFF) == 0xFF && (d[1] & 0xFF) == 0xD8 && (d[2] & 0xFF) == 0xFF) {
             return "image/jpeg";
         }

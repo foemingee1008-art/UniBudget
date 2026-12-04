@@ -489,3 +489,86 @@ Request: `{turnId, helpful: true | false}`.
 
 Response `data`: `{turnId, helpful}`. This is RC6's "helpful" flag. It makes no financial change. ILMU outages never surface as errors; the routes fall back as
 described above.
+
+## Voice and receipt capture: ILMU (Supplement 09 option B)
+
+These routes only **return drafts for review**. They never write data. The app saves what the user approves
+through the normal `POST /drafts` and `POST /drafts/confirm`, which keep `expectedRevision`, idempotency and
+duplicate checks. Images, audio and transcripts are never stored or logged.
+
+Models: `ILMU_VISION_MODEL` (default `ilmu-vision-v1.3`) and `ILMU_ASR_MODEL` (default `ilmu-asr-v4.2`); text
+extraction uses `ILMU_MODEL`. Cost: about RM0.004 per scan and RM0.003 per transcription (pay-as-you-go).
+
+If ILMU is down, times out or returns something malformed, the scan and transcribe routes return
+`503 AI_UNAVAILABLE` ("… Please enter the transaction manually."), and voice extraction falls back to the RC6
+local parser (`provider: "local"`).
+
+**Review rules shared by both:**
+- `type` is always `null`: the user must choose Expense, Income, Refund or Transfer. (A draft created without a
+  type is saved as Expense, so the app must ask first.)
+- An unknown amount stays `null`, never 0. MYR only.
+- Model categories `Utilities`, `Health` and `Transfer` (and anything unknown) become `Uncategorised`.
+- Future dates are cleared (`null`).
+- **`batchBlocked: true` means no draft from this response may be confirmed** until the user fixes the problems
+  in `blockReasons` (edit, split, merge or cancel). Never pick a candidate amount for the user.
+- `manualReviewRequired` and `uncertainFields` show which fields to highlight. Every draft still needs the user's
+  confirmation (`requiresUserConfirmation` is always true).
+
+### `POST /ai/voice/transcribe` (Bearer, `multipart/form-data`, 10 per minute per user)
+Parts: `audio` (flac, m4a/mp4, mp3, ogg, wav or webm, checked by content, at most 5 MB, about 5 minutes);
+optional `language` (`en`, `ms`, `zh`; leave out to auto-detect) and `requestId`.
+
+Response `data`: `{transcript, language, provider: "ilmu", requestId}`. Show the transcript so the user can
+correct it, then send it to `/ai/voice/extract`.
+
+Errors: 422 `VALIDATION_FAILED` (bad file or language), 413 `PAYLOAD_TOO_LARGE`, 429 `RATE_LIMITED`,
+503 `AI_UNAVAILABLE`.
+
+### `POST /ai/voice/extract` (Bearer, 20 per minute per user)
+Request: `{transcript (1–4000 chars), requestId?}`.
+
+Response `data`:
+```
+{drafts: [{name, merchantName, description, amountSen | null, candidateAmountsSen[], type: null, category,
+           source: "Smart Voice Recorder", date | null, paymentMethod, manualReviewRequired, uncertainFields[]}],
+ transactionCount, knownTotalSen, hasUnresolvedAmounts, batchBlocked, blockReasons[],
+ requiresUserConfirmation: true, provider: "ilmu" | "local", promptVersion, requestId}
+```
+- Uses prompt v0.2 from Supplement 09 §11, with the server's Malaysia date. The transcript is sent as separate,
+  untrusted data.
+- The server checks the answer strictly (exact keys and types, integers only) and recomputes the count, the known
+  total and the unresolved flag itself.
+- A draft with no date said gets today's date (as RC6 does). A future date is cleared.
+- `blockReasons` can be:
+  - `AMBIGUOUS_AMOUNT`: more than one possible amount (shown in `candidateAmountsSen`);
+  - `AMOUNT_UNRESOLVED`: no amount;
+  - `UNSUPPORTED_CURRENCY`, `DATE_UNRESOLVED`;
+  - `COUNT_MISMATCH`, `TOTAL_MISMATCH`: the model's own count or total was wrong;
+  - `GROUPING_REVIEW`: the model's flags disagree, or the speaker sounded unsure ("or", "atau", "maybe",
+    "还是" …);
+  - `NO_TRANSACTIONS`.
+- `knownTotalSen` is reliable only when `batchBlocked` is false.
+- Example (Supplement 09 I-04): "Dinner RM15 or RM50, bus RM4" gives dinner `amountSen: null`,
+  `candidateAmountsSen: [1500, 5000]`, `knownTotalSen: 400`, `batchBlocked: true`.
+
+### `POST /ai/receipt/extract` (Bearer, `multipart/form-data`, 10 per minute per user)
+Parts: `image` (JPG or PNG, checked by content, at most 5 MB); optional `kind` (`receipt` → source
+`Receipt Scan`, the default; `screenshot` → `Screenshot Scan`) and `requestId`.
+
+Response `data`:
+```
+{validDocument, documentType, draft: {name, amountSen | null, type: null, category, source, date | null} | null,
+ merchantName, transactionDate, transactionTime, receiptReference, currency, paymentMethod, subtotalSen, taxSen,
+ discountSen, totalAmountSen, items[{name, amountSen}], suggestedCategory, confidence, manualReviewRequired,
+ uncertainFields[], limitations[], batchBlocked, blockReasons[], requiresUserConfirmation: true, provider,
+ promptVersion, requestId}
+```
+- `draft` is what to show in the review sheet and then send to `/drafts`. It is `null` when the image is not a
+  receipt or payment (`blockReasons: ["NOT_A_TRANSACTION_DOCUMENT"]`).
+- `blockReasons` can also be `AMOUNT_UNRESOLVED`, `UNSUPPORTED_CURRENCY` and `ARITHMETIC_MISMATCH` (subtotal +
+  tax − discount ≠ total, checked only with the printed parts).
+- A numeric date that could also be read day/month swapped (02/12 vs 12/02) is flagged in `uncertainFields`.
+- `confidence` below 0.6 also sets `manualReviewRequired`.
+- A receipt is not proof that a payment was settled.
+
+Errors: 422 `VALIDATION_FAILED`, 413 `PAYLOAD_TOO_LARGE`, 429 `RATE_LIMITED`, 503 `AI_UNAVAILABLE`.

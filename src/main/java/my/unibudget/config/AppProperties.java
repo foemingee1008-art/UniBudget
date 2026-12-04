@@ -11,8 +11,16 @@ public record AppProperties(ZoneId zone, Supabase supabase, Ilmu ilmu) {
     public record Supabase(String url, String anonKey) {
     }
 
-    /** ILMU exposes an OpenAI-compatible chat completions API. A blank key disables AI features. */
-    public record Ilmu(String baseUrl, String apiKey, String model, Duration timeout) {
+    /**
+     * ILMU exposes an OpenAI-compatible API. A blank key disables AI features. {@code model} is the text model,
+     * {@code visionModel} reads receipts and screenshots, {@code asrModel} transcribes speech.
+     */
+    public record Ilmu(String baseUrl, String apiKey, String model, Duration timeout, String visionModel,
+                       String asrModel) {
+
+        public Ilmu(String baseUrl, String apiKey, String model, Duration timeout) {
+            this(baseUrl, apiKey, model, timeout, "ilmu-vision-v1.3", "ilmu-asr-v4.2");
+        }
 
         public boolean enabled() {
             return apiKey != null && !apiKey.isBlank();
@@ -20,7 +28,8 @@ public record AppProperties(ZoneId zone, Supabase supabase, Ilmu ilmu) {
 
         @Override
         public String toString() {
-            return "Ilmu[baseUrl=" + baseUrl + ", model=" + model + ", apiKey=" + (enabled() ? "***" : "<unset>") + "]";
+            return "Ilmu[baseUrl=" + baseUrl + ", model=" + model + ", visionModel=" + visionModel
+                    + ", asrModel=" + asrModel + ", apiKey=" + (enabled() ? "***" : "<unset>") + "]";
         }
     }
 }

@@ -45,6 +45,8 @@ unibudget:
     api-key: ${ILMU_API_KEY:}
     model: ${ILMU_MODEL:ilmu-glm-5.3-flash}
     timeout: 20s
+    vision-model: ${ILMU_VISION_MODEL:ilmu-vision-v1.3}
+    asr-model: ${ILMU_ASR_MODEL:ilmu-asr-v4.2}
 
 logging:
   level:
