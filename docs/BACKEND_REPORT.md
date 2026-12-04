@@ -122,6 +122,16 @@ A manual live check (`IlmuLiveCheck`, run only with `ILMU_LIVE=1`) called the re
 - "Kedai Runcit Ah Seng" was categorised as Daily Essentials.
 - The copilot's reworded answer passed the amount guard.
 
+A second manual check (`IlmuLiveCheck.liveCapture`, run only with `ILMU_LIVE_CAPTURE=1`) tested option B on
+4 December 2026 with synthetic data:
+
+- **Vision:** a drawn receipt (subtotal RM26.00, SST RM1.44, discount RM2.00, total RM25.44) came back with
+  2,544 sen, the right date, time, items and arithmetic, category Shopping, and nothing blocked.
+- **Speech:** a computer-voice clip, "seven ringgit fifty on nasi lemak and two ringgit thirty for the bus", was
+  transcribed correctly, except that "nasi" came out as "nasei".
+- **Extraction:** the transcript gave two drafts (750 sen Food & Beverage, 230 sen Transport), total 980, and
+  nothing blocked.
+
 ## 6. Open items
 
 ### Contract P0 items
