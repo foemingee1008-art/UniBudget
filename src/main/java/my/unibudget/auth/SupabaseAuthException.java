@@ -35,6 +35,15 @@ public class SupabaseAuthException extends ApiException {
                 "Check your inbox to confirm your email, then sign in.");
     }
 
+    static SupabaseAuthException invalidResetCode() {
+        return new SupabaseAuthException(422, "INVALID_RESET_CODE",
+                "This code is wrong or has expired. Request a new reset email.");
+    }
+
+    static SupabaseAuthException samePassword() {
+        return new SupabaseAuthException(422, "SAME_PASSWORD", "Choose a password different from your current one.");
+    }
+
     static SupabaseAuthException rateLimited() {
         return new SupabaseAuthException(429, "RATE_LIMITED", "Too many attempts. Please wait a minute and try again.");
     }

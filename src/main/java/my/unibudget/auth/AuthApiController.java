@@ -52,6 +52,20 @@ public class AuthApiController {
     public record RefreshRequest(@NotBlank @Size(max = 4096) String refreshToken) {
     }
 
+    public record PasswordResetRequest(@NotBlank @Email @Size(max = 254) String email) {
+    }
+
+    /** {@code resetToken} is the 6-digit code from the reset email; {@code email} is the account it was sent to. */
+    public record PasswordResetConfirm(
+            @NotBlank @Email @Size(max = 254) String email,
+            @NotBlank @jakarta.validation.constraints.Pattern(regexp = "[0-9]{6,10}", message = "Enter the code from the email")
+            String resetToken,
+            @NotBlank @Size(min = 8, max = 72, message = "Use 8-72 characters") String newPassword) {
+    }
+
+    public record Acknowledgement(String message) {
+    }
+
     /** Session response: user plus Supabase tokens. {@code expiresIn} is in seconds. */
     public record SessionView(UserView user, String accessToken, String refreshToken, long expiresIn) {
     }
@@ -92,6 +106,32 @@ public class AuthApiController {
     public void logout(HttpServletRequest request) {
         // Read the already-verified token from the header: Spring erases credentials after authentication.
         supabase.signOut(BEARER.resolve(request));
+    }
+
+    @PostMapping("/auth/password-reset")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    @SecurityRequirements
+    @Operation(summary = "Email a password-reset code",
+            description = "Always 202 with the same message, whether or not the account exists. 429 RATE_LIMITED if asked too often.")
+    public ApiResponse<Acknowledgement> requestPasswordReset(@Valid @RequestBody PasswordResetRequest body) {
+        try {
+            supabase.requestPasswordReset(normalize(body.email()));
+        } catch (SupabaseAuthException e) {
+            // Only rate limits and outages are reported; anything else would reveal whether the account exists.
+            if (e.status() == 429 || e.status() == 503) {
+                throw e;
+            }
+        }
+        return ApiResponse.of(new Acknowledgement("If an account exists for this email, we sent a reset code to it."));
+    }
+
+    @PostMapping("/auth/password-reset/confirm")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @SecurityRequirements
+    @Operation(summary = "Set a new password with the emailed code",
+            description = "204 on success; every session of the account is signed out. 422 INVALID_RESET_CODE, WEAK_PASSWORD or SAME_PASSWORD.")
+    public void confirmPasswordReset(@Valid @RequestBody PasswordResetConfirm body) {
+        supabase.resetPassword(normalize(body.email()), body.resetToken(), body.newPassword());
     }
 
     @GetMapping("/me")

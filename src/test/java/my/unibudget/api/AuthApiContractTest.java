@@ -3,6 +3,7 @@ package my.unibudget.api;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -188,5 +189,54 @@ class AuthApiContractTest {
         mvc.perform(get("/api/v1/nope").header("Authorization", "Bearer good-token"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("NOT_FOUND"));
+    }
+
+    @Test
+    void passwordResetRequestIsAlways202AndGeneric() throws Exception {
+        mvc.perform(post("/api/v1/auth/password-reset").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"Student@Test.invalid\"}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.data.message").value("If an account exists for this email, we sent a reset code to it."));
+        verify(supabase).requestPasswordReset("student@test.invalid");
+
+        // An unknown account looks exactly the same (no account discovery).
+        doThrow(new SupabaseAuthException(401, "INVALID_CREDENTIALS", "x"))
+                .when(supabase).requestPasswordReset("nobody@test.invalid");
+        mvc.perform(post("/api/v1/auth/password-reset").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"nobody@test.invalid\"}"))
+                .andExpect(status().isAccepted());
+
+        // Rate limits are reported.
+        doThrow(new SupabaseAuthException(429, "RATE_LIMITED", "Too many attempts."))
+                .when(supabase).requestPasswordReset("busy@test.invalid");
+        mvc.perform(post("/api/v1/auth/password-reset").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"busy@test.invalid\"}"))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.error.code").value("RATE_LIMITED"));
+    }
+
+    @Test
+    void passwordResetConfirmSetsTheNewPassword() throws Exception {
+        mvc.perform(post("/api/v1/auth/password-reset/confirm").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"Student@Test.invalid\",\"resetToken\":\"123456\",\"newPassword\":\"new-correct-horse\"}"))
+                .andExpect(status().isNoContent());
+        verify(supabase).resetPassword("student@test.invalid", "123456", "new-correct-horse");
+    }
+
+    @Test
+    void passwordResetConfirmRejectsBadInput() throws Exception {
+        mvc.perform(post("/api/v1/auth/password-reset/confirm").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"student@test.invalid\",\"resetToken\":\"12ab\",\"newPassword\":\"short\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error.fieldErrors.resetToken").exists())
+                .andExpect(jsonPath("$.error.fieldErrors.newPassword").exists());
+        verifyNoInteractions(supabase);
+
+        doThrow(new SupabaseAuthException(422, "INVALID_RESET_CODE", "This code is wrong or has expired."))
+                .when(supabase).resetPassword(any(), eq("000000"), any());
+        mvc.perform(post("/api/v1/auth/password-reset/confirm").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"student@test.invalid\",\"resetToken\":\"000000\",\"newPassword\":\"new-correct-horse\"}"))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.error.code").value("INVALID_RESET_CODE"));
     }
 }

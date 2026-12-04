@@ -95,6 +95,33 @@ No body. Returns `204` and revokes the session's refresh tokens. The app must al
 - **Note:** an access token stays valid until it expires (`expiresIn` seconds), because tokens are checked
   offline. Discard it on logout.
 
+### `POST /auth/password-reset` (public)
+Request: `{email}`.
+
+Always returns `202 {"data": {"message": "If an account exists for this email, we sent a reset code to it."}}`.
+- The reply is the same whether or not the account exists, so nobody can use this route to find out which
+  emails are registered.
+- Only `429 RATE_LIMITED` and `503 AUTH_UNAVAILABLE` are reported as errors.
+
+The email (sent by Supabase) contains a **6-digit code**. It is single-use and expires after 1 hour.
+
+### `POST /auth/password-reset/confirm` (public)
+Request: `{email, resetToken, newPassword}`.
+- `resetToken` is the 6-digit code.
+- `newPassword` is 8–72 characters.
+- `email` is an addition to the contract: Supabase needs it to check the code.
+
+Returns `204` and signs out **every** session of the account. The app then sends the user to the login screen.
+
+Errors (all `422`):
+
+| Code | Meaning |
+|---|---|
+| `INVALID_RESET_CODE` | The code is wrong or has expired |
+| `WEAK_PASSWORD` | The new password is too weak |
+| `SAME_PASSWORD` | The new password equals the old one |
+| `VALIDATION_FAILED` | The code isn't digits, or a field is missing |
+
 ### `GET /me` (Bearer)
 Returns `200 {"data": {"id", "name", "email", "onboardingComplete", "resumeStep"}}`. `resumeStep` is 1–4 while
 financial onboarding is incomplete and 0 when complete.
@@ -107,8 +134,8 @@ Returns `200 {"data": {"status": "ok", "database": "up"}}`, or `503` with `"data
   login. Their onboarding starts fresh (`resumeStep: 1`).
 - **Registration with email confirmation on:** Supabase issues no session, and the API returns
   `422 EMAIL_CONFIRMATION_REQUIRED`. Confirmation is currently **off** in this project.
-- **`/auth/password-reset` and `/auth/password-reset/confirm`** are not implemented yet: they need an email
-  flow. Planned for R2 if required.
+- **Password reset uses a 6-digit code, not a link**, so the app needs no deep link. The confirm request has an
+  extra `email` field.
 
 ## Account bootstrap and onboarding (contract §03, §06)
 
@@ -181,7 +208,36 @@ monthExpenseSen, monthIncomeSen, draftCount}`.
 - **Possible duplicate (RC6 `same`):** same trimmed lower-case name, amount, type and day, compared with
   confirmed records and with drafts that arrived **earlier**.
 - **Ledger writes before onboarding** return `409 ONBOARDING_REQUIRED`.
-- **Not in R3:** `POST /transactions/import` (TNG import) is part of R7.
+
+### `POST /transactions/import` (Bearer, `Idempotency-Key` required)
+The TNG PDF is parsed and reviewed **on the phone**. Only the reviewed rows are sent; never the PDF, the
+statement text or raw reference numbers.
+
+Request:
+`{"mode": "openingHistory", "expectedRevision": n, "rows": [{clientMutationId?, name, amountSen, type?, category?, date, note?, importFingerprint, duplicateResolved?}]}`
+- 1–500 rows per request.
+- `importFingerprint` is **required** and **opaque**: a stable hash made by the app (RC6's wallet hash), not
+  the raw statement reference.
+- If `note` starts with `TNG PDF row:` it is dropped, because the fingerprint is kept separately as protected
+  metadata.
+
+Every row becomes a **history** record with source `TNG History Import`, and has **no effect on cash or
+spending totals**. Rows are handled in order, like RC6 `commitRecorderRecords`:
+
+| Row outcome | When |
+|---|---|
+| `skipped`, `EXACT_IMPORT_DUPLICATE` | The fingerprint already exists for this user, whether as a confirmed record or a draft, or appears earlier in the same request. Keep Both cannot override this. |
+| `confirmed` | The row is valid and not a possible duplicate. |
+| `pending`, `NEEDS_REVIEW` | The category or type is missing, or another field is invalid. The row stays in the inbox as a draft. |
+| `pending`, `POSSIBLE_DUPLICATE` | It matches an existing record on the RC6 fuzzy rule and `duplicateResolved` is not true. It stays in the inbox; use Keep Both or edit it there. |
+
+Response `data`: `{rows: [{index, clientMutationId, status, reason?, id?}], confirmedCount, pendingCount, skippedCount, summary}`.
+
+Other rules:
+- A request with any malformed field is rejected whole with `422`, and nothing is saved.
+- One revision bump per import. If every row was skipped, there is no bump.
+- Editing an imported record later keeps its fingerprint and `history` flag.
+- A deleted imported record can be imported again by a **new** request (not by replaying an old Idempotency-Key).
 
 ## Plans (contract §07)
 

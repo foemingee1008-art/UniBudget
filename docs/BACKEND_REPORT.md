@@ -1,14 +1,15 @@
 # UniBudget backend: progress report for the frontend team
 
-**Date:** 3 December 2026. **Backend:** `main` (R6-A `ccf88b8`, plus subscriptions).
+**Date:** 4 December 2026. **Backend:** `main`.
 
 **Follows:** RC6 handover: API contract v0.1, schema v0.1, ILMU spec v0.1 and Supplement 09.
 
 ## 1. Summary
 
-- **Built:** the backend covers the contract's P0 account and core-data scope, including subscriptions, and the
-  P1 AI gateway. The exceptions are **import** and **password reset**; see section 6.
-- **Testing:** 105 automated tests pass, plus a manual live ILMU check.
+- **Built:** the backend covers **all P0 items in the contract** (accounts with password reset, onboarding, ledger,
+  TNG history import, plans, subscriptions) and the P1 AI gateway. Only P2 / optional routes are left; see
+  section 6.
+- **Testing:** 111 automated tests pass, plus a manual live ILMU check.
 - **Staging:** the backend is live on staging for phone testing.
 - **Frontend:** no RC6 frontend file was changed.
 
@@ -54,13 +55,13 @@ about a minute. Please allow for this in timeouts and the loading UI.
   The server remembers each key for 24 hours. A retry with the same key and body replays the first result.
 - **Money:** always integer **sen** (`amountSen`, `balanceSen` and so on). Never floats.
 
-## 3. Endpoints built (44 routes, all under `/api/v1`)
+## 3. Endpoints built (47 routes, all under `/api/v1`)
 
 | Area | Routes |
 |---|---|
-| Auth (§03) | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`; `GET /me`; `PATCH /me` |
+| Auth (§03) | `POST /auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/password-reset`, `/auth/password-reset/confirm`; `GET /me`; `PATCH /me` |
 | Account and onboarding (§03, §06) | `GET /bootstrap`; `GET`/`PUT /onboarding/draft`; `POST /onboarding/complete`; `GET`/`PATCH /financial-profile` |
-| Ledger (§04–05) | `GET`/`POST /transactions`; `PATCH`/`DELETE /transactions/{id}`; `GET /transactions/{id}/deletion-preview` |
+| Ledger (§04–05) | `GET`/`POST /transactions`; `PATCH`/`DELETE /transactions/{id}`; `GET /transactions/{id}/deletion-preview`; `POST /transactions/import` |
 | Drafts (§05) | `GET`/`POST /drafts`; `PATCH`/`DELETE /drafts/{id}`; `POST /drafts/{id}/keep-both`; `POST /drafts/confirm` (partial confirm) |
 | Balance corrections (§06) | `GET`/`POST /balance-adjustments` |
 | Plans (§07) | `GET`/`POST /plans`; `PATCH`/`DELETE /plans/{id}`; `POST /plans/{id}/priority` (pin, unpin, makeFirst, pause, resume); `POST /plans/{id}/allocate`; `POST /plans/{id}/release` |
@@ -95,15 +96,15 @@ The RC6 rules were ported from the Dart source rather than redesigned:
 
 ## 5. Tests
 
-**105 automated tests, all passing.** The database tests run against a separate disposable Supabase test
+**111 automated tests, all passing.** The database tests run against a separate disposable Supabase test
 project, never production data.
 
 | Group | Tests | What they cover |
 |---|---|---|
-| Auth contract and token validation | 20 | Register, login, refresh, logout; ES256, issuer, audience and expiry checks |
+| Auth contract and token validation | 23 | Register, login, refresh, logout, password reset (generic reply, code check, rate limit); ES256, issuer, audience and expiry checks |
 | Money and config | 7 | Sen parsing and formatting; database URL handling |
 | Consistency | 9 | Stale revision returns 409 with no change; idempotent replay; cross-user 404 |
-| Ledger | 16 | Contract vectors: 85,000 → 83,750 → 83,500 → 85,000; refund and transfer; drafts have no effect until confirmed; duplicates |
+| Ledger and import | 19 | Contract vectors: 85,000 → 83,750 → 83,500 → 85,000; refund and transfer; drafts have no effect until confirmed; duplicates. Import: a RM20 history row leaves cash and month expense unchanged; a repeated fingerprint is skipped; an edit keeps the fingerprint; the confirmed / pending / skipped outcomes |
 | Plans | 12 | Planned 53,000 / flexible 32,000; allocating 1,000 gives flexible 31,000 with cash unchanged; queue, pin and pause |
 | Reports | 14 | Totals, weekly bars, forecast, all what-if modes; Supplement 09: RM120 spend gives flexible 32,000 → 20,000 |
 | Subscriptions | 13 | Cost estimates; a reserved renewal lowers flexible but not cash; no double count after payment; unique names; suggestions remembered after resolving; PATCH parsing |
@@ -117,12 +118,9 @@ A manual live check (`IlmuLiveCheck`, run only with `ILMU_LIVE=1`) called the re
 
 ## 6. Not built yet: open items
 
-### Contract P0 items still missing (needed for full parity)
+### Contract P0 items
 
-1. **`POST /transactions/import`** (TNG history import, §05). The contract marks this P0. It needs an agreed
-   opaque, stable fingerprint strategy (§05 asks to agree on this before migration).
-2. **Password reset** (`POST /auth/password-reset` and `/confirm`). These need the Supabase email flow and a
-   deep link back into the app.
+All built.
 
 ### P2 / optional (not started)
 
@@ -145,9 +143,10 @@ need:
 
 - **Old test data:** the pre-RC6 tables still hold 8 old test rows, already backed up. We will delete them only
   with your written OK; see `docs/TEST_DATA_RESET_PROPOSAL.md`.
+- **Import fingerprint:** please send RC6's wallet hash (`_walletHash(...)`) as `importFingerprint`, and not the
+  `TNG PDF row:<reference>` note, so raw statement references never leave the phone.
 - **Wire values:** please confirm whether the app sends the language preference as labels ("English", "Bahasa
   Melayu", Chinese) or as codes (`en` / `ms` / `zh`) when preferences are added.
-- **Priority:** which of the remaining P0 items you need first for integration: import or password reset.
 
 ## 7. Implementation choices within the contract
 
@@ -155,6 +154,18 @@ need:
   `422 EMAIL_CONFIRMATION_REQUIRED`, because no session is issued. Confirmation is currently off.
 - **Pre-RC6 accounts:** accounts created before RC6 get their RC6 rows on first login and start onboarding at
   step 1.
+- **Password reset uses a 6-digit code**, typed into the app, instead of a link. That way the app needs no deep
+  link.
+  - `/auth/password-reset/confirm` takes `{email, resetToken, newPassword}`. `email` is an addition to the contract.
+  - A successful reset signs out every session.
+  - Emails are sent by Supabase's built-in sender, which only delivers to the team's own addresses and a few per
+    hour. That is fine for the demo. For real students, connect a free SMTP service in Supabase; no code change
+    is needed.
+- **Import:**
+  - `importFingerprint` is required per row and must be the app's opaque hash (RC6's wallet hash), never the raw
+    statement reference.
+  - Rows that need review or may be duplicates stay in the inbox as drafts (`pending`).
+  - A note starting with `TNG PDF row:` is dropped.
 - **Subscription details:**
   - `GET /subscriptions` and `bootstrap.subscriptions` return one overview object (tracked list, suggestions
     and estimates), not a bare list.

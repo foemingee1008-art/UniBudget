@@ -218,6 +218,106 @@ public class LedgerService {
         return ApiResponse.of(new ConfirmResult(confirmed, skipped, summaries.summary(userId)), revision);
     }
 
+    // ---- TNG history import ------------------------------------------------------------------------------------
+
+    public static final String IMPORT_SOURCE = "TNG History Import";
+    public static final int MAX_IMPORT_ROWS = 500;
+    /** RC6 kept the statement reference in the note; it is protected metadata now, never a visible note. */
+    static final String TNG_NOTE_PREFIX = "TNG PDF row:";
+
+    /** One reviewed statement row (contract §05). {@code type} or {@code category} may be missing: it stays in review. */
+    public record ImportRow(String clientMutationId, String name, Long amountSen, String type, String category,
+                            LocalDate date, String note, String importFingerprint, Boolean duplicateResolved) {
+    }
+
+    public record ImportRequest(String mode, List<ImportRow> rows, Long expectedRevision) {
+    }
+
+    /** status: confirmed | pending | skipped; reason for pending/skipped; id of the saved record (null if skipped). */
+    public record RowOutcome(int index, String clientMutationId, String status, String reason, UUID id) {
+    }
+
+    public record ImportResult(List<RowOutcome> rows, int confirmedCount, int pendingCount, int skippedCount,
+                               Summary summary) {
+    }
+
+    /**
+     * POST /transactions/import (RC6 commitRecorderRecords with confirm): rows are processed in order. Each row
+     * is history (zero cash effect). An exact fingerprint already used by this user and source (confirmed or
+     * draft, or earlier in this request) is skipped as EXACT_IMPORT_DUPLICATE, and Keep Both cannot override
+     * that. Otherwise the row becomes a draft and is confirmed at once if Ready; if it needs review or may be a
+     * duplicate it stays pending in the inbox. One revision bump for the whole import.
+     */
+    @Transactional
+    public ApiResponse<ImportResult> importHistory(UUID userId, ImportRequest req) {
+        long expected = requireRevision(req.expectedRevision());
+        List<ImportRow> rows = req.rows() == null ? List.of() : req.rows();
+        LocalDate today = LocalDate.now(clock);
+        ValidationException.Collector c = new ValidationException.Collector()
+                .check("openingHistory".equals(req.mode()), "mode", "Use mode openingHistory.")
+                .check(!rows.isEmpty() && rows.size() <= MAX_IMPORT_ROWS, "rows",
+                        "Send 1-" + MAX_IMPORT_ROWS + " reviewed rows.");
+        for (int i = 0; i < rows.size(); i++) {
+            ImportRow r = rows.get(i);
+            String p = "rows[" + i + "].";
+            if (r == null) {
+                c.check(false, p.substring(0, p.length() - 1), "Row is empty.");
+                continue;
+            }
+            c.check(r.name() == null || r.name().length() <= 120, p + "name", "At most 120 characters.")
+                    .check(r.amountSen() == null || (r.amountSen() >= 0 && r.amountSen() <= Vocabulary.MAX_LEDGER_SEN),
+                            p + "amountSen", "Amount must be between 0 and 99,999,999 sen.")
+                    .check(r.type() == null || Vocabulary.TYPES.contains(r.type()), p + "type",
+                            "Use one of " + Vocabulary.TYPES + ".")
+                    .check(r.category() == null || Vocabulary.CATEGORIES.contains(r.category()), p + "category",
+                            "Use one of the RC6 categories.")
+                    .check(r.date() == null || !r.date().isAfter(today), p + "date", "Date cannot be in the future.")
+                    .check(r.note() == null || r.note().length() <= 500, p + "note", "At most 500 characters.")
+                    .check(r.importFingerprint() != null && !r.importFingerprint().isBlank()
+                            && r.importFingerprint().length() <= 200, p + "importFingerprint",
+                            "Each imported row needs its opaque fingerprint (1-200 characters).")
+                    .check(r.clientMutationId() == null || r.clientMutationId().length() <= 100,
+                            p + "clientMutationId", "At most 100 characters.");
+        }
+        c.throwIfAny();
+        start(userId, expected);
+
+        List<RowOutcome> outcomes = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        int confirmedCount = 0;
+        int pendingCount = 0;
+        for (int i = 0; i < rows.size(); i++) {
+            ImportRow r = rows.get(i);
+            String fp = r.importFingerprint();
+            if (!seen.add(fp) || ledger.fingerprintTaken(userId, IMPORT_SOURCE, fp)) {
+                outcomes.add(new RowOutcome(i, r.clientMutationId(), "skipped", "EXACT_IMPORT_DUPLICATE", null));
+                continue;
+            }
+            String note = r.note() == null || r.note().startsWith(TNG_NOTE_PREFIX) ? "" : r.note();
+            LedgerRecord d = ledger.insert(userId, LedgerRecord.DRAFT, new LedgerRepository.Fields(
+                    r.name() == null ? "" : r.name().strip(), r.amountSen(), r.type(),
+                    r.category() == null ? Vocabulary.UNCATEGORISED : r.category(), r.date(), note, null,
+                    r.type() == null), IMPORT_SOURCE, true, fp);
+            if (Boolean.TRUE.equals(r.duplicateResolved())) {
+                ledger.setDuplicateResolved(userId, d.id());
+                d = ledger.find(userId, d.id()).orElseThrow();
+            }
+            String status = status(userId, d, ledger.drafts(userId), today);
+            if (LedgerRules.READY.equals(status)) {
+                ledger.confirm(userId, d.id());
+                outcomes.add(new RowOutcome(i, r.clientMutationId(), "confirmed", null, d.id()));
+                confirmedCount++;
+            } else {
+                outcomes.add(new RowOutcome(i, r.clientMutationId(), "pending", status, d.id()));
+                pendingCount++;
+            }
+        }
+        int skipped = rows.size() - confirmedCount - pendingCount;
+        long revision = skipped == rows.size() ? revisions.current(userId) : revisions.bump(userId);
+        return ApiResponse.of(new ImportResult(outcomes, confirmedCount, pendingCount, skipped,
+                summaries.summary(userId)), revision);
+    }
+
     // ---- balance corrections ---------------------------------------------------------------------------------
 
     /** POST /balance-adjustments: appends a correction so the balance equals {@code correctedBalanceSen}. */

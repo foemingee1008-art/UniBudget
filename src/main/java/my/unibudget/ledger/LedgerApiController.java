@@ -149,6 +149,18 @@ public class LedgerApiController {
                         ledger.confirm(user.id(), body.ids(), body.expectedRevision())));
     }
 
+    @PostMapping("/transactions/import")
+    @Operation(summary = "Import reviewed TNG history rows",
+            description = "mode=openingHistory. Rows are history (no cash effect). Each row returns confirmed, pending "
+                    + "(NEEDS_REVIEW / POSSIBLE_DUPLICATE, left in the inbox) or skipped (EXACT_IMPORT_DUPLICATE). "
+                    + "Idempotency-Key + expectedRevision required.")
+    public ResponseEntity<String> importHistory(@AuthenticationPrincipal AppUser user,
+            @RequestHeader(value = IdempotencyService.HEADER, required = false) String key,
+            @RequestBody LedgerService.ImportRequest body) {
+        return idempotency.execute(user.id(), key, "POST /transactions/import", body,
+                () -> new IdempotencyService.Result(HttpStatus.OK, ledger.importHistory(user.id(), body)));
+    }
+
     @DeleteMapping("/drafts/{id}")
     @Operation(summary = "Discard a draft", description = "?expectedRevision= required.")
     public ApiResponse<LedgerService.RemovedResult> discard(@AuthenticationPrincipal AppUser user, @PathVariable UUID id,

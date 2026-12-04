@@ -58,6 +58,37 @@ public class SupabaseAuthClient {
         post("/logout?scope=local", Map.of(), accessToken);
     }
 
+    /**
+     * Sends the password-reset email. Supabase answers the same way whether or not the account exists, so the
+     * caller cannot use this to discover registered emails.
+     */
+    public void requestPasswordReset(String email) {
+        post("/recover", Map.of("email", email), null);
+    }
+
+    /**
+     * Completes a reset with the code from the email: verifies the single-use, expiring recovery code, sets the
+     * new password, then signs out every session of that account (a stolen session ends with the reset).
+     */
+    public void resetPassword(String email, String code, String newPassword) {
+        JsonNode verified = post("/verify", Map.of("type", "recovery", "email", email, "token", code), null);
+        String access = verified.path("access_token").asString(null);
+        if (access == null) {
+            throw SupabaseAuthException.invalidResetCode();
+        }
+        try {
+            http.put().uri("/user").contentType(MediaType.APPLICATION_JSON)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + access)
+                    .body(Map.of("password", newPassword)).retrieve().toBodilessEntity();
+        } catch (HttpStatusCodeException e) {
+            throw translate(e, "/user");
+        } catch (RestClientException e) {
+            log.warn("Supabase Auth unreachable: {}", e.getClass().getSimpleName());
+            throw SupabaseAuthException.unavailable();
+        }
+        post("/logout?scope=global", Map.of(), access);
+    }
+
     private JsonNode post(String path, Object payload, String bearer) {
         try {
             RestClient.RequestBodySpec spec = http.post().uri(path).contentType(MediaType.APPLICATION_JSON);
@@ -85,6 +116,12 @@ public class SupabaseAuthClient {
         }
         if (body.contains("user_already_exists") || body.contains("email_exists") || body.contains("already registered")) {
             return SupabaseAuthException.emailTaken();
+        }
+        if (body.contains("same_password")) {
+            return SupabaseAuthException.samePassword();
+        }
+        if (path.equals("/verify")) {
+            return SupabaseAuthException.invalidResetCode();
         }
         if (body.contains("weak_password")) {
             return SupabaseAuthException.weakPassword();
