@@ -110,6 +110,12 @@ public class SubscriptionRepository {
                 .list();
     }
 
+    /** The global renewal-reminder switch from preferences (RC6 default: on). */
+    public boolean renewalReminders(UUID userId) {
+        return jdbc.sql("select renewals from user_preferences where user_id = :u").param("u", userId)
+                .query(Boolean.class).optional().orElse(true);
+    }
+
     /** Eligible renewal reserves for the summary (planned funds). */
     public static long reserveSen(JdbcClient jdbc, UUID userId, LocalDate today) {
         LocalDate horizon = today.plusDays(SubscriptionRules.RESERVE_WINDOW_DAYS);

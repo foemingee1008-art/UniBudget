@@ -42,7 +42,7 @@ class IlmuLiveCheck {
 
         var snap = new CopilotFacts.Snapshot(java.time.LocalDate.now(), 85_000, 53_000, 32_000, 0, List.of(), List.of(), 0);
         var local = CopilotFacts.answer("How much can I spend freely?", "overview", "Home", snap);
-        var copilot = new CopilotService(ilmu, null, null, null, null, null, json, null, null);
+        var copilot = new CopilotService(ilmu, null, null, null, null, null, json, null, null, null);
         String polished = copilot.polish("How much can I spend freely?", local);
         System.out.println("[live] copilot local -> " + local.text());
         System.out.println("[live] copilot ilmu  -> " + polished);

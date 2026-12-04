@@ -11,6 +11,11 @@ spring:
     password: ${DATABASE_PASSWORD}
     hikari:
       maximum-pool-size: 5
+  servlet:
+    multipart:
+      # RC6: images at most 5 MiB each, at most 3 per support ticket.
+      max-file-size: 5MB
+      max-request-size: 16MB
   flyway:
     locations: classpath:db/migration
     # Flyway's history table lives in its own schema, which the Supabase REST API does not expose.

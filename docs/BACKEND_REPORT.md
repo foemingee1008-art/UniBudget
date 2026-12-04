@@ -7,9 +7,10 @@
 ## 1. Summary
 
 - **Built:** the backend covers **all P0 items in the contract** (accounts with password reset, onboarding, ledger,
-  TNG history import, plans, subscriptions) and the P1 AI gateway. Only P2 / optional routes are left; see
-  section 6.
-- **Testing:** 111 automated tests pass, plus a manual live ILMU check.
+  TNG history import, plans, subscriptions), the P1 AI gateway, and the **P2 / optional** routes (preferences,
+  profile picture, support tickets, AI conversation history). Only the Supplement 09 voice and receipt routes are
+  left, waiting on a decision; see section 6.
+- **Testing:** 117 automated tests pass, plus a manual live ILMU check.
 - **Staging:** the backend is live on staging for phone testing.
 - **Frontend:** no RC6 frontend file was changed.
 
@@ -55,7 +56,7 @@ about a minute. Please allow for this in timeouts and the loading UI.
   The server remembers each key for 24 hours. A retry with the same key and body replays the first result.
 - **Money:** always integer **sen** (`amountSen`, `balanceSen` and so on). Never floats.
 
-## 3. Endpoints built (47 routes, all under `/api/v1`)
+## 3. Endpoints built (56 routes, all under `/api/v1`)
 
 | Area | Routes |
 |---|---|
@@ -67,7 +68,8 @@ about a minute. Please allow for this in timeouts and the loading UI.
 | Plans (§07) | `GET`/`POST /plans`; `PATCH`/`DELETE /plans/{id}`; `POST /plans/{id}/priority` (pin, unpin, makeFirst, pause, resume); `POST /plans/{id}/allocate`; `POST /plans/{id}/release` |
 | Dashboard and reports (§08) | `GET /dashboard/summary`; `GET /reports`; `POST /reports/forecast`; `POST /what-if` |
 | Subscriptions (§07) | `GET`/`POST /subscriptions`; `PATCH /subscriptions/{id}`; `POST /subscription-suggestions/{id}/resolve` |
-| AI (§10) | `POST /ai/copilot`; `POST /ai/categorize` |
+| More (§09) | `GET`/`PATCH /preferences`; `PUT`/`GET /me/avatar`; `POST`/`GET /support/tickets` |
+| AI (§10) | `POST /ai/copilot`; `POST /ai/categorize`; `GET /ai/conversations`; `DELETE /ai/conversations/{id}`; `POST /ai/conversations/{id}/feedback` |
 | Ops | `GET /health` |
 
 ## 4. How the protected requirements are enforced
@@ -96,7 +98,7 @@ The RC6 rules were ported from the Dart source rather than redesigned:
 
 ## 5. Tests
 
-**111 automated tests, all passing.** The database tests run against a separate disposable Supabase test
+**117 automated tests, all passing.** The database tests run against a separate disposable Supabase test
 project, never production data.
 
 | Group | Tests | What they cover |
@@ -108,6 +110,8 @@ project, never production data.
 | Plans | 12 | Planned 53,000 / flexible 32,000; allocating 1,000 gives flexible 31,000 with cash unchanged; queue, pin and pause |
 | Reports | 14 | Totals, weekly bars, forecast, all what-if modes; Supplement 09: RM120 spend gives flexible 32,000 → 20,000 |
 | Subscriptions | 13 | Cost estimates; a reserved renewal lowers flexible but not cash; no double count after payment; unique names; suggestions remembered after resolving; PATCH parsing |
+| More tab | 4 | Preference defaults, validation and the renewal switch; avatar accepts only real JPG/PNG (content-checked), private per user; ticket rules (kind, lengths, max 3 images, content check), owner-only listing, daily limit |
+| AI history | 2 | Turns saved per conversation without changing the revision; owner-only access, feedback and delete; 30-day expiry and purge |
 | AI | 14 | Rules first; strict category parse; Transfer and Income guards; invented-amount rejection; fallback; languages |
 
 A manual live check (`IlmuLiveCheck`, run only with `ILMU_LIVE=1`) called the real ILMU API
@@ -122,12 +126,12 @@ A manual live check (`IlmuLiveCheck`, run only with `ILMU_LIVE=1`) called the re
 
 All built.
 
-### P2 / optional (not started)
+### P2 / optional
 
-- `GET`/`PATCH /preferences`; `bootstrap.preferences` is `null`, so please use the app defaults.
-- `POST`/`GET /support/tickets`, with image upload.
-- `PUT /me/avatar`.
-- AI conversation history and feedback: `GET`/`DELETE /ai/conversations`, `POST /ai/conversations/{id}/feedback`.
+All built (see section 3). Decisions taken by our team:
+
+- Images (avatar and ticket screenshots) are stored in the database.
+- Copilot history is kept on the server for 30 days.
 
 ### Supplement 09 voice and receipt routes (`/ai/voice/*`, `/ai/receipt/extract`): waiting on a decision
 
@@ -145,8 +149,8 @@ need:
   with your written OK; see `docs/TEST_DATA_RESET_PROPOSAL.md`.
 - **Import fingerprint:** please send RC6's wallet hash (`_walletHash(...)`) as `importFingerprint`, and not the
   `TNG PDF row:<reference>` note, so raw statement references never leave the phone.
-- **Wire values:** please confirm whether the app sends the language preference as labels ("English", "Bahasa
-  Melayu", Chinese) or as codes (`en` / `ms` / `zh`) when preferences are added.
+- **Language values:** preferences use RC6's own labels (`English`, `Bahasa Melayu`, `中文`). Tell us if you
+  would rather send `en` / `ms` / `zh`.
 
 ## 7. Implementation choices within the contract
 
@@ -166,6 +170,12 @@ need:
     statement reference.
   - Rows that need review or may be duplicates stay in the inbox as drafts (`pending`).
   - A note starting with `TNG PDF row:` is dropped.
+- **More tab:**
+  - **Images:** the profile picture and ticket images are stored in the database, and their content is checked.
+    There is an extra `GET /me/avatar` route to download the picture.
+  - **Tickets:** limited to 10 per day and 50 MB of attachments per user. Ticket ids look like `UB-000042`.
+  - **Copilot history:** copilot answers are saved and deleted 30 days after the last message. `conversationId`
+    and the new `turnId` in the reply link to `/ai/conversations`.
 - **Subscription details:**
   - `GET /subscriptions` and `bootstrap.subscriptions` return one overview object (tracked list, suggestions
     and estimates), not a bare list.

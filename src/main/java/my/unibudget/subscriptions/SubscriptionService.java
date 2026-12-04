@@ -29,9 +29,6 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class SubscriptionService {
 
-    /** The global renewal-reminder switch lives in preferences (not built yet); RC6 default is on. */
-    static final boolean REMINDERS_ENABLED = true;
-
     private final SubscriptionRepository subs;
     private final SummaryService summaries;
     private final RevisionGuard revisions;
@@ -182,12 +179,13 @@ public class SubscriptionService {
             suggestions.add(new SuggestionView(c.transactionId(), c.name(), c.amountSen(), c.date(), existing));
         }
         long annual = SubscriptionRules.annualSen(all);
+        boolean reminders = subs.renewalReminders(userId);
         int active = (int) all.stream().filter(Subscription::active).count();
         int unknown = (int) all.stream().filter(s -> s.active() && "Unknown".equals(s.cycle())).count();
         return new Overview(views, suggestions,
-                SubscriptionRules.upcoming(all, today, REMINDERS_ENABLED).stream().map(Subscription::id).toList(),
+                SubscriptionRules.upcoming(all, today, reminders).stream().map(Subscription::id).toList(),
                 active, unknown, SubscriptionRules.monthlySen(annual), annual,
-                SubscriptionRules.reserveSen(all, payments, today), REMINDERS_ENABLED);
+                SubscriptionRules.reserveSen(all, payments, today), reminders);
     }
 
     /** One suggestion per name key: the oldest unresolved payment. */

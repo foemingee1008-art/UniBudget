@@ -27,7 +27,7 @@ import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * POST /ai/copilot (contract v0.1 §10, ILMU spec §03–§07). Read-only. The server computes every number from one
+ * POST /ai/copilot (contract v0.1 §10, ILMU spec §03–§07). Never changes financial data (it saves only the chat history). The server computes every number from one
  * snapshot ({@link CopilotFacts}, a 1:1 port of RC6 LocalCopilot) and assembles the metric cards itself. ILMU
  * only rewrites the explanation text, and that text is rejected (local text used instead) if it mentions any RM
  * amount that is not one of the computed facts, or is empty, too long or malformed. {@code provider} tells the app
@@ -58,11 +58,13 @@ public class CopilotService {
     private final JsonMapper json;
     private final Clock clock;
     private final SubscriptionRepository subscriptions;
+    private final AiHistoryRepository history;
 
     public CopilotService(AiChatClient ai, SummaryService summaries, LedgerRepository ledger, PlanRepository plans,
                           ProfileRepository profiles, RevisionGuard revisions, JsonMapper json, Clock clock,
-                          SubscriptionRepository subscriptions) {
+                          SubscriptionRepository subscriptions, AiHistoryRepository history) {
         this.subscriptions = subscriptions;
+        this.history = history;
         this.ai = ai;
         this.summaries = summaries;
         this.ledger = ledger;
@@ -76,10 +78,15 @@ public class CopilotService {
     /** Contract §10 reply plus additive {@code provider}: "ilmu" or "local". */
     public record CopilotReply(String text, String title, List<CopilotFacts.Metric> metrics,
                                List<CopilotFacts.Metric> bars, List<String> links, String topic,
-                               String conversationId, String requestId, String provider) {
+                               String conversationId, String requestId, String provider, UUID turnId) {
     }
 
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    /**
+     * Answers from one consistent snapshot and saves the turn in the conversation history ({@code conversationId}
+     * continues a live conversation of this user; otherwise a new one starts and its id is returned). Saving
+     * history never touches financial data or the revision.
+     */
+    @Transactional(isolation = Isolation.REPEATABLE_READ)
     public ApiResponse<CopilotReply> answer(UUID userId, String question, String topic, String source,
                                             String conversationId, String requestId) {
         LocalDate today = LocalDate.now(clock);
@@ -104,8 +111,13 @@ public class CopilotService {
                 provider = "ilmu";
             }
         }
-        return ApiResponse.of(new CopilotReply(text, local.title(), local.metrics(), local.bars(), local.links(),
-                local.topic(), conversationId, requestId, provider), revision);
+        UUID conversation = history.findAlive(userId, conversationId)
+                .orElseGet(() -> history.create(userId, question, source, local.topic()));
+        CopilotReply reply = new CopilotReply(text, local.title(), local.metrics(), local.bars(), local.links(),
+                local.topic(), conversation.toString(), requestId, provider, null);
+        UUID turnId = history.addTurn(userId, conversation, question, reply);
+        return ApiResponse.of(new CopilotReply(reply.text(), reply.title(), reply.metrics(), reply.bars(),
+                reply.links(), reply.topic(), reply.conversationId(), requestId, provider, turnId), revision);
     }
 
     /** Asks ILMU to explain the computed facts; returns null if unavailable or the text fails validation. */

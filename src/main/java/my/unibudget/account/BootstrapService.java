@@ -13,6 +13,7 @@ import my.unibudget.ledger.LedgerService.AdjustmentView;
 import my.unibudget.ledger.LedgerService.DraftView;
 import my.unibudget.ledger.SummaryService;
 import my.unibudget.ledger.SummaryService.Summary;
+import my.unibudget.more.PreferenceService;
 import my.unibudget.subscriptions.SubscriptionService;
 import my.unibudget.plans.PlanService;
 import my.unibudget.plans.PlanService.PlanView;
@@ -40,11 +41,14 @@ public class BootstrapService {
     private final RevisionGuard revisions;
     private final JsonMapper json;
     private final SubscriptionService subscriptions;
+    private final PreferenceService preferences;
 
     public BootstrapService(AccountService accounts, ProfileRepository profiles, LedgerRepository ledger,
                             LedgerService ledgerService, PlanService plans, SummaryService summaries,
-                            RevisionGuard revisions, JsonMapper json, SubscriptionService subscriptions) {
+                            RevisionGuard revisions, JsonMapper json, SubscriptionService subscriptions,
+                            PreferenceService preferences) {
         this.json = json;
+        this.preferences = preferences;
         this.subscriptions = subscriptions;
         this.accounts = accounts;
         this.profiles = profiles;
@@ -58,13 +62,13 @@ public class BootstrapService {
     /**
      * @param recordsTruncated true when more than {@link #MAX_RECORDS} confirmed records exist
      * @param subscriptions    tracked subscriptions, suggestions and estimates (GET /subscriptions)
-     * @param preferences      R7; null until then (use app defaults)
+     * @param preferences      GET /preferences (RC6 defaults if never saved)
      */
     public record Snapshot(UserView user, FinancialProfile financialProfile,
                            OnboardingService.DraftView onboardingDraft, Summary summary,
                            List<LedgerRecord> records, boolean recordsTruncated, List<DraftView> drafts,
                            List<PlanView> plans, List<AdjustmentView> adjustments,
-                           SubscriptionService.Overview subscriptions, Object preferences) {
+                           SubscriptionService.Overview subscriptions, PreferenceService.Preferences preferences) {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -94,6 +98,6 @@ public class BootstrapService {
                 plans.views(userId),
                 profiles.adjustments(userId, 0, 200),
                 subscriptions.overview(userId),
-                null);
+                preferences.view(userId));
     }
 }

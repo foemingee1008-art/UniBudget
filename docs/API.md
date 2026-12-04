@@ -339,7 +339,7 @@ Response `data`:
   - there is no confirmed non-history Expense with the same name (trimmed, lowercased, spaces collapsed), date
     and amount. If that payment exists, the cash has already moved.
 - **`upcomingIds`:** active subscriptions with `reminder` on, due from today to today + 3 days, soonest first.
-  `renewalReminders` is the global switch. It is always `true` until preferences are built.
+  `renewalReminders` is the global switch (`preferences.renewals`).
 - **`suggestions[]`:** `{id, name, amountSen, date, existingSubscriptionId?}`. These are confirmed, non-history
   Expense payments whose name matches the RC6 detection words (Spotify, Netflix, Canva Pro, Google One,
   iCloud, Microsoft 365, subscription, membership).
@@ -383,6 +383,55 @@ Response `data`: `{subscriptions: <the GET overview>, summary}`. An id that is n
 **Not built yet:** the RC6 draft-time choice (`stageChoice`). The app can resolve the suggestion after confirming
 the draft instead.
 
+## More tab: preferences, profile picture, support (contract §09)
+
+These routes never affect money and never change the revision.
+
+### `GET /preferences` and `PATCH /preferences` (Bearer)
+Fields: `{quickActions[], language, renewals, largerText, reduceMotion}`.
+
+On PATCH, absent fields stay unchanged.
+
+| Field | Values | Default (used until the user saves) |
+|---|---|---|
+| `quickActions` | Ordered and unique, at most 5, from `Voice, Scan, What-if, Import, Manual, Plans, Subscriptions, Inbox, Reports, Copilot` | `Voice, Scan, What-if, Import` |
+| `language` | Exactly RC6's labels: `English`, `Bahasa Melayu`, `中文` | `English` |
+| `renewals` | The global renewal-reminder switch. When `false`, `GET /subscriptions` returns no `upcomingIds`. | `true` |
+| `largerText`, `reduceMotion` | Optional. They may stay device-only. | `false` |
+
+`/bootstrap` returns the same object in `preferences`.
+
+### `PUT /me/avatar` (Bearer, `multipart/form-data`)
+Send one part named `image`: a JPG or PNG, 1 byte to 5 MiB.
+- The **file content is checked**, not only the name; a renamed text file is rejected.
+- Response `data`: `{contentType, sizeBytes, updatedAt, url: "/api/v1/me/avatar"}`.
+- Errors: `422` (wrong type, empty or too big) and `413 PAYLOAD_TOO_LARGE` (over the upload limit).
+
+### `GET /me/avatar` (Bearer)
+This route is an addition to the contract, so the app can download the picture.
+
+Returns the image bytes with its content type, or `404` if none was uploaded. It is never public: the Bearer
+token is required.
+
+### `POST /support/tickets` (Bearer, `multipart/form-data`) → 201
+Parts:
+- `kind`: `Report an issue` or `Suggestion`;
+- `subject`: 1–100 characters;
+- `description`: 1–1000 characters;
+- `images`: 0–3 parts, each a JPG or PNG of at most 5 MiB, with the content checked.
+
+Response `data`: `{id, ticketId, kind, subject, description, status, attachmentCount, createdAt}`.
+- `ticketId` looks like `UB-000042`.
+- `status` starts as `received`.
+
+Rules:
+- The app should show "sent" only after this `201`.
+- **Limits:** 10 tickets per user per day (otherwise `429 RATE_LIMITED`), and 50 MB of attachments per user.
+- Attachments are never served back or made public. The team reads them in Supabase.
+
+### `GET /support/tickets?cursor=&limit=` (Bearer)
+Returns a page of your own tickets, newest first, without the images.
+
 ## AI gateway: ILMU (contract §10, ILMU spec v0.1)
 
 The ILMU key stays on the server (`ILMU_API_KEY`, model `ILMU_MODEL`, default `ilmu-glm-5.3-flash`). If the key
@@ -394,7 +443,12 @@ Request: `{question (1–2000 chars), topic?, source?, now?, conversationId?, re
 `topic` is one of `overview | scenario | spending | goals | forecast | subscriptions | inbox`, default `overview`.
 
 Response `data`: `{text, title, metrics[{label, sen}], bars[{label, sen}], links[], topic, conversationId,
-requestId, provider}`.
+requestId, provider, turnId}`.
+- **Saved history:** every answer is saved to the user's history.
+  - Send back `conversationId` to continue a conversation.
+  - Without it, or with an unknown or expired id, a new conversation starts and its id is returned.
+  - `turnId` identifies this answer, for feedback.
+  - Saving history never changes financial data or the revision.
 - All numbers come from the server's RC6 LocalCopilot port, using the same summary as `/dashboard/summary`.
 - ILMU may only reword `text`. The ILMU text is used only if every RM amount in it is one of the computed facts,
   it is not empty, it is at most 2000 characters, and it has no JSON, code or links.
@@ -417,5 +471,21 @@ Response `data`: `{category | null, source: "rules" | "ilmu" | "none", requestId
 - Digit runs of 6 or more are masked before the description leaves the server.
 - This is a suggestion for the user's review. The client saves a category only through the normal ledger routes.
 
-Errors: 422 `VALIDATION_FAILED`, 429 `RATE_LIMITED`. ILMU outages never surface as errors; the routes fall back as
+Errors: 422 `VALIDATION_FAILED`, 429 `RATE_LIMITED`.
+
+### `GET /ai/conversations?cursor=&limit=` (Bearer)
+Returns a page of `{id, title, source, topic, createdAt, updatedAt, turns: [{id, question, reply, helpful, createdAt}]}`.
+- Most recently used conversations come first.
+- `reply` is the copilot reply exactly as it was returned.
+- `title` is the first question, cut to 70 characters plus "…", as in RC6.
+- **Retention (team decision):** a conversation is deleted automatically 30 days after its last message, and
+  straight away when the user deletes it. Only the owner can see it.
+
+### `DELETE /ai/conversations/{id}` (Bearer)
+Returns `204`, or `404` if the conversation isn't yours or doesn't exist. Its turns are deleted with it.
+
+### `POST /ai/conversations/{id}/feedback` (Bearer)
+Request: `{turnId, helpful: true | false}`.
+
+Response `data`: `{turnId, helpful}`. This is RC6's "helpful" flag. It makes no financial change. ILMU outages never surface as errors; the routes fall back as
 described above.

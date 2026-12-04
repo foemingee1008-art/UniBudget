@@ -59,7 +59,7 @@ class SubscriptionIntegrationTest {
         ledger = new LedgerService(ledgerRepo, summaries, revisions, profiles, clock);
         subs = new SubscriptionService(new SubscriptionRepository(jdbc), summaries, revisions, profiles, clock);
         bootstrap = new BootstrapService(new AccountService(jdbc), profiles, ledgerRepo, ledger, plans, summaries,
-                revisions, JsonMapper.builder().build(), subs);
+                revisions, JsonMapper.builder().build(), subs, new my.unibudget.more.PreferenceService(jdbc));
         onboarding = new OnboardingService(profiles, planRepo, ledgerRepo, revisions, bootstrap,
                 JsonMapper.builder().build(), clock);
     }

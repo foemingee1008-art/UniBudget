@@ -62,15 +62,26 @@ public class ApiExceptionHandler {
     }
 
     @ExceptionHandler({MissingRequestHeaderException.class, MissingServletRequestParameterException.class,
-            MethodArgumentTypeMismatchException.class})
+            MethodArgumentTypeMismatchException.class,
+            org.springframework.web.multipart.support.MissingServletRequestPartException.class,
+            org.springframework.web.multipart.MultipartException.class})
     public ResponseEntity<ApiError> malformed(Exception e, HttpServletRequest req) {
         String what = switch (e) {
             case MissingRequestHeaderException h -> "Missing required header " + h.getHeaderName() + ".";
             case MissingServletRequestParameterException p -> "Missing required parameter " + p.getParameterName() + ".";
             case MethodArgumentTypeMismatchException t -> "Invalid value for " + t.getName() + ".";
+            case org.springframework.web.multipart.support.MissingServletRequestPartException p ->
+                    "Missing required file " + p.getRequestPartName() + ".";
+            case org.springframework.web.multipart.MultipartException m -> "Send a valid multipart/form-data upload.";
             default -> "Malformed request.";
         };
         return ResponseEntity.badRequest().body(ApiError.of("MALFORMED_REQUEST", what, RequestIds.of(req)));
+    }
+
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<ApiError> tooLarge(Exception e, HttpServletRequest req) {
+        return ResponseEntity.status(413).body(ApiError.of("PAYLOAD_TOO_LARGE",
+                "Each image may be at most 5 MB (3 images per ticket).", RequestIds.of(req)));
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
@@ -87,7 +98,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<ApiError> mediaType(HttpMediaTypeNotSupportedException e, HttpServletRequest req) {
         return ResponseEntity.status(415)
-                .body(ApiError.of("UNSUPPORTED_MEDIA_TYPE", "Send application/json.", RequestIds.of(req)));
+                .body(ApiError.of("UNSUPPORTED_MEDIA_TYPE", "Send application/json (or multipart/form-data for uploads).", RequestIds.of(req)));
     }
 
     @ExceptionHandler(Exception.class)

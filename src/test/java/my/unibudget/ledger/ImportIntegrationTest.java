@@ -59,7 +59,7 @@ class ImportIntegrationTest {
         SubscriptionService subs = new SubscriptionService(new SubscriptionRepository(jdbc), summaries, revisions,
                 profiles, clock);
         BootstrapService bootstrap = new BootstrapService(new AccountService(jdbc), profiles, repo, ledger, plans,
-                summaries, revisions, JsonMapper.builder().build(), subs);
+                summaries, revisions, JsonMapper.builder().build(), subs, new my.unibudget.more.PreferenceService(jdbc));
         onboarding = new OnboardingService(profiles, planRepo, repo, revisions, bootstrap,
                 JsonMapper.builder().build(), clock);
     }
