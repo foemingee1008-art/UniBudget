@@ -45,7 +45,7 @@ function Upload($path, $part, $file, $mime, $fields) {
     $cargs = @("-s", "-o", $out, "-w", "%{http_code}", "-H", "@$hdr", "-F", "$part=@$file;type=$mime")
     foreach ($k in $fields.Keys) { $cargs += @("--form-string", "$k=$($fields[$k])") }
     $cargs += "$api$path"
-    $code = & curl.exe @args
+    $code = & curl.exe @cargs
     Remove-Item $hdr -Force
     $json = $null
     try { $json = Get-Content $out -Raw -Encoding UTF8 | ConvertFrom-Json } catch { }
