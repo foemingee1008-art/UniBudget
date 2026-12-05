@@ -23,6 +23,6 @@ services:
         sync: false
       - key: ILMU_API_KEY
         sync: false
-      # Exact model ID still to be confirmed by the team (candidate: ILMU GLM 5.3 Flash).
+      # Text model, e.g. ilmu-glm-5.3-flash. Vision and ASR models default to ilmu-vision-v1.3 and ilmu-asr-v4.2.
       - key: ILMU_MODEL
         sync: false
