@@ -103,6 +103,13 @@ public class LedgerRepository {
                 .query(LedgerRepository::map).list();
     }
 
+    /** Separate statement analytics; never part of balance/ledger queries. */
+    public List<my.unibudget.reports.TngTrend.Row> tngAnalysis(UUID userId, LocalDate from, LocalDate end) {
+        return jdbc.sql("select date, signed_sen, kind from public.tng_analysis_rows where user_id=:u and date>=:from and date<:end order by date")
+                .param("u", userId).param("from", from).param("end", end)
+                .query((rs, n) -> new my.unibudget.reports.TngTrend.Row(rs.getObject("date", LocalDate.class), rs.getLong("signed_sen"), rs.getString("kind"))).list();
+    }
+
     /** Confirmed, dated, non-history records with {@code from <= date < to} (report and forecast input). */
     public List<LedgerRecord> confirmedDated(UUID userId, LocalDate from, LocalDate to) {
         return jdbc.sql("select " + COLUMNS + " from ledger_records where user_id = :u and status = 'confirmed'"

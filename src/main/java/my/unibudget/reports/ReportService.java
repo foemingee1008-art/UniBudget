@@ -72,7 +72,7 @@ public class ReportService {
     }
 
     public record MonthReport(String month, Totals totals, List<Week> weekly, long previousMonthExpensesSen,
-                              Double expenseChangePercent) {
+                              Double expenseChangePercent, TngTrend tngTrend) {
     }
 
     public record ForecastView(int days, int coverage, boolean available, long balanceSen, Long incomeSen,
@@ -115,7 +115,7 @@ public class ReportService {
             weekStart = weekStart.plusDays(7);
         }
         return ApiResponse.of(new MonthReport(m.toString(), Totals.of(current), weeks, previous.expensesSen(),
-                ReportMath.expenseChange(current, previous)), revisions.current(userId));
+                ReportMath.expenseChange(current, previous), TngTrend.of(ledger.tngAnalysis(userId, start, end), start, end)), revisions.current(userId));
     }
 
     /**
