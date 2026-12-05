@@ -112,6 +112,43 @@ class ReportIntegrationTest {
     }
 
     @Test
+    void analysisImportIsSourceOnlyAndDuplicateSafe() {
+        UUID u = onboarded();
+        long rev = revisions.current(u);
+        var service = new TngAnalysisService(jdbc, revisions,
+                Clock.fixed(TODAY.atStartOfDay(ZoneId.of("Asia/Kuala_Lumpur")).toInstant(), ZoneId.of("Asia/Kuala_Lumpur")));
+        LocalDate date = LocalDate.of(2026, 11, 20);
+        var rows = List.of(new TngAnalysisService.Row("wallet-v2:a:b:10", date, -1500L, "Expense"),
+                new TngAnalysisService.Row("wallet-v2:c:d:10", date, 10000L, "Transfer"),
+                new TngAnalysisService.Row("wallet-v2:e:f:10", date, 500L, "Refund"));
+        var imported = inTx(() -> service.save(u, new TngAnalysisService.Request(rows, rev)));
+        assertThat(imported.data().saved()).isEqualTo(3);
+        assertThat(imported.revision()).isEqualTo(rev + 1);
+        var duplicate = inTx(() -> service.save(u, new TngAnalysisService.Request(rows, rev + 1)));
+        assertThat(duplicate.data().duplicate()).isEqualTo(3);
+        assertThat(duplicate.revision()).isEqualTo(rev + 1);
+        var report = inTx(() -> reports.month(u, YearMonth.of(2026, 11))).data();
+        assertThat(report.totals().expensesSen()).isZero();
+        assertThat(report.tngTrend().totals().expensesSen()).isEqualTo(1000);
+        assertThat(report.tngTrend().totals().incomeSen()).isZero();
+        assertThat(report.tngTrend().totals().inflowSen()).isEqualTo(10500);
+        assertThat(report.tngTrend().totals().outflowSen()).isEqualTo(1500);
+        assertThat(inTx(() -> reports.dashboardSummary(u, null)).data().balanceSen()).isEqualTo(85000);
+        assertThat(jdbc.sql("select count(*) from ledger_records where user_id=:u and source='TNG History Import'").param("u",u).query(Integer.class).single()).isZero();
+        // A new row followed by a conflicting duplicate must roll back the whole batch.
+        var bad = List.of(new TngAnalysisService.Row("wallet-v2:aa:bb:10", date, -100L, "Expense"),
+                new TngAnalysisService.Row("wallet-v2:a:b:10", date, -9999L, "Expense"));
+        assertThatThrownBy(() -> inTx(() -> service.save(u, new TngAnalysisService.Request(bad, rev + 1))))
+                .isInstanceOf(my.unibudget.common.ConflictException.class);
+        assertThat(revisions.current(u)).isEqualTo(rev + 1);
+        assertThat(inTx(() -> reports.month(u, YearMonth.of(2026, 11))).data().tngTrend().totals().count()).isEqualTo(3);
+        assertThatThrownBy(() -> inTx(() -> service.save(u, new TngAnalysisService.Request(rows, rev))))
+                .isInstanceOf(my.unibudget.common.ConflictException.class);
+        UUID other = onboarded();
+        assertThat(inTx(() -> reports.month(other, YearMonth.of(2026, 11))).data().tngTrend().totals().count()).isZero();
+    }
+
+    @Test
     void forecastUsesProfileMonthlyIncomeByDefault() {
         UUID u = onboarded();
         spend(u, "Groceries", 7_000, "Expense", TODAY.minusDays(6));

@@ -152,6 +152,54 @@ public final class CopilotFacts {
         }
     }
 
+    /** Deterministic, localized next steps. No new amounts or financial writes. */
+    static Reply withGuidance(Reply r, String question) {
+        if (!r.factual()) return r;
+        Tr t = new Tr(language(question));
+        String guidance = switch (r.topic()) {
+            case "scenario" -> {
+                long before = r.metrics().get(0).sen();
+                long after = r.metrics().get(1).sen();
+                if (after < 0) yield t.tr(
+                    "The simulated funds fall short. Compare a lower amount or later timing and keep essential expenses covered.",
+                    "模拟后的可用资金不足。比较更低金额或延后时间，优先保留必要开支。",
+                    "Dana simulasi tidak mencukupi. Bandingkan amaun lebih rendah atau masa lain dan utamakan keperluan asas.");
+                if (after < before) yield t.tr(
+                    "This leaves less flexibility for unrecorded expenses. Compare a lower amount and check upcoming essentials before deciding.",
+                    "模拟后可用资金减少。决定前比较更低金额，并检查即将发生的必要开支。",
+                    "Baki fleksibel berkurang. Bandingkan amaun lebih rendah dan semak keperluan akan datang sebelum membuat keputusan.");
+                yield t.tr("Check whether the expected event is reliable. Compare timing before changing a plan; the estimate is not current cash.",
+                    "检查预期事件是否可靠，并比较时间安排后再调整计划；估计并非当前现金。",
+                    "Semak kebolehpercayaan peristiwa dijangka. Bandingkan masa sebelum mengubah pelan; anggaran bukan tunai semasa.");
+            }
+            case "spending" -> t.tr("Review repeated discretionary purchases in Transactions and compare comparable periods. Keep necessary spending separate; incomplete records can distort the trend.",
+                "在 Transactions 检查重复的非必要消费，并比较相同长度的期间。必要开支应单独考虑，记录不完整会影响趋势。",
+                "Semak pembelian pilihan berulang dan bandingkan tempoh setara. Asingkan keperluan; rekod tidak lengkap boleh mengelirukan trend.");
+            case "goals" -> t.tr("Review the priority order and upcoming essential bills before allocating more. Compare a smaller allocation or a later goal date.",
+                "增加分配前检查优先顺序与必要账单。比较较小的分配或较晚的目标日期。",
+                "Semak keutamaan dan bil penting sebelum menambah peruntukan. Bandingkan peruntukan kecil atau tarikh matlamat kemudian.");
+            case "forecast" -> t.tr("Check the lower estimate against upcoming essentials. Update expected income and outflows if your circumstances change.",
+                "将较低预测值与即将发生的必要开支对照。情况变化时更新预期收入和支出。",
+                "Bandingkan anggaran rendah dengan keperluan akan datang. Kemas kini pendapatan dan aliran keluar dijangka jika keadaan berubah.");
+            case "subscriptions" -> t.tr("Review renewal dates and whether each subscription is still useful. Consider which optional costs you could reduce without losing essential services.",
+                "检查续费日期及订阅是否仍有用途，考虑哪些非必要费用可以减少，同时保留必要服务。",
+                "Semak tarikh pembaharuan dan kegunaan setiap langganan. Pertimbang kos pilihan yang boleh dikurangkan tanpa menjejaskan perkhidmatan penting.");
+            case "inbox" -> t.tr("Prioritize unclear or possibly duplicate entries; do not confirm an amount you cannot verify.",
+                "优先处理不明确或可能重复的记录，不确认无法验证的金额。",
+                "Utamakan rekod tidak jelas atau mungkin berganda; jangan sahkan amaun yang tidak dapat disemak.");
+            default -> {
+                long flexible = r.metrics().get(1).sen();
+                yield flexible <= 0 ? t.tr("Review upcoming essentials and optional commitments first; avoid treating expected income as available funds.",
+                    "优先检查必要开支与可调整的承诺，不要把预期收入当成可用资金。",
+                    "Semak keperluan dan komitmen pilihan dahulu; jangan anggap pendapatan dijangka sebagai dana tersedia.")
+                    : t.tr("Keep planned essentials protected. Check recurring costs and use What-if to compare a possible purchase before deciding.",
+                    "保留已分配的必要开支。检查经常性费用，并用 What-if 比较购买情景后再决定。",
+                    "Lindungi dana keperluan dirancang. Semak kos berulang dan gunakan What-if untuk membandingkan pembelian.");
+            }
+        };
+        return new Reply(r.text() + " " + guidance, r.title(), r.metrics(), r.bars(), r.links(), r.topic(), true);
+    }
+
     private static Reply overview(Snapshot s, Tr t) {
         return new Reply(t.tr(
                 "Recorded cash is " + rm(s.cashSen()) + ". After planned funds of " + rm(s.plannedSen()) + ", flexible funds are " + rm(s.flexibleSen()) + ". Expected income and unconfirmed drafts are not treated as current cash.",

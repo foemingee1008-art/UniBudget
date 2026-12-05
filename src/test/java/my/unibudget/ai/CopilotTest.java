@@ -98,6 +98,21 @@ class CopilotTest {
     }
 
     @Test
+    void guidanceUsesScenarioImpactAndPreservesVerifiedMetrics() {
+        var local = CopilotFacts.answer("What if I spend RM400?", "scenario", "Home", snapshot(List.of()));
+        var guided = CopilotFacts.withGuidance(local, "What if I spend RM400?");
+        assertThat(guided.text()).contains("fall short").contains("Compare a lower amount");
+        assertThat(guided.metrics()).isEqualTo(local.metrics());
+        assertThat(CopilotService.valid(guided.text(), local)).isTrue();
+    }
+
+    @Test
+    void guidanceDoesNotOverrideMutationRefusal() {
+        var local = CopilotFacts.answer("Delete my transaction", "overview", "Home", snapshot(List.of()));
+        assertThat(CopilotFacts.withGuidance(local, "Delete my transaction")).isSameAs(local);
+    }
+
+    @Test
     void amountParsing() {
         assertThat(CopilotService.toSen("RM1,234.5")).isEqualTo(123_450);
         assertThat(CopilotService.toSen("−RM70.50")).isEqualTo(-7_050);

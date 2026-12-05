@@ -189,10 +189,10 @@ class ReceiptExtractionTest {
     }
 
     @Test
-    void quotedBooleansAreRejectedAndTheLogNamesTheTypeNotTheValue() {
-        // The staging failure: the model wrote "true" for is_valid_transaction_document.
+    void unknownBooleanStringsAreRejectedAndTheLogNamesTheTypeNotTheValue() {
+        // Exact true/false strings are normalized for screenshot rows; unknown strings still fail.
         String quoted = answer(true, "2026-12-01", null, null, null, 1250L, "Food & Beverage", 0.9)
-                .replace("\"is_valid_transaction_document\": true", "\"is_valid_transaction_document\": \"true\"");
+                .replace("\"is_valid_transaction_document\": true", "\"is_valid_transaction_document\": \"yes\"");
         assertThatThrownBy(() -> service(new FakeAi(null)).validateScreenshotBatch(batch(true, quoted), TODAY, null))
                 .hasMessage("transaction 1: is_valid_transaction_document is not a boolean (got string)");
         String decimal = answer(true, "2026-12-01", null, null, null, 1250L, "Food & Beverage", 0.9)
@@ -207,4 +207,64 @@ class ReceiptExtractionTest {
         assertThat(prompt).contains("(\"true\", \"1250\" and \"0.9\" are wrong)", "never \"null\", \"\" or 0",
                 "set is_valid_transaction_document and manual_review_required to true or false");
     }
+    @Test
+    void screenshotQuotedBooleansAreLosslesslyNormalized() {
+        String row = answer(true, "2026-12-01", null, null, null, 1250L, "Shopping", 0.9)
+                .replace("\"is_valid_transaction_document\": true", "\"is_valid_transaction_document\": \"true\"")
+                .replace("\"manual_review_required\": false", "\"manual_review_required\": \"False\"")
+                .replace("\"requires_user_confirmation\": true", "\"requires_user_confirmation\": \"true\"");
+        var result = service(new FakeAi(batch(true, row)))
+                .extractScreenshotBatch(new byte[] {1}, "image/png", null);
+        assertThat(result.batchBlocked()).isFalse();
+        assertThat(result.reviews().getFirst().draft().amountSen()).isEqualTo(1250L);
+        assertThat(result.reviews().getFirst().draft().type()).isNull();
+        assertThat(result.requiresUserConfirmation()).isTrue();
+    }
+
+    @Test
+    void screenshotQuotedFalseCannotBecomeValid() {
+        String row = answer(true, "2026-12-01", null, null, null, 1250L, "Shopping", 0.9)
+                .replace("\"is_valid_transaction_document\": true", "\"is_valid_transaction_document\": \"false\"");
+        var result = service(new FakeAi(batch(true, row)))
+                .extractScreenshotBatch(new byte[] {1}, "image/png", null);
+        assertThat(result.batchBlocked()).isTrue();
+        assertThat(result.reviews().getFirst().draft()).isNull();
+    }
+
+    @Test
+    void screenshotUnknownBooleanValuesAndQuotedMoneyAreRejected() {
+        String row = answer(true, "2026-12-01", null, null, null, 1250L, "Shopping", 0.9);
+        for (String invalid : new String[] {"1", "0", "\"yes\"", "\"valid\"", "{}", "[]"}) {
+            String bad = row.replace("\"is_valid_transaction_document\": true", "\"is_valid_transaction_document\": " + invalid);
+            assertThatThrownBy(() -> service(new FakeAi(batch(true, bad)))
+                    .extractScreenshotBatch(new byte[] {1}, "image/png", null))
+                    .isInstanceOf(ApiException.class);
+        }
+        String badMoney = row.replace("\"total_amount_sen\": 1250", "\"total_amount_sen\": \"1250\"");
+        assertThatThrownBy(() -> service(new FakeAi(batch(true, badMoney)))
+                .extractScreenshotBatch(new byte[] {1}, "image/png", null)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void screenshotNullValidityIsBlockedAndMissingValidityIsRejected() {
+        String row = answer(null, "2026-12-01", null, null, null, 1250L, "Shopping", 0.9);
+        var result = service(new FakeAi(batch(true, row)))
+                .extractScreenshotBatch(new byte[] {1}, "image/png", null);
+        assertThat(result.batchBlocked()).isTrue();
+        assertThat(result.reviews().getFirst().draft()).isNull();
+        String missing = row.replace("\"is_valid_transaction_document\": null,", "");
+        assertThatThrownBy(() -> service(new FakeAi(batch(true, missing)))
+                .extractScreenshotBatch(new byte[] {1}, "image/png", null)).isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    void receiptStillRejectsQuotedBooleanAndPromptIsUnchanged() {
+        String row = answer(true, "2026-12-01", null, null, null, 1250L, "Shopping", 0.9)
+                .replace("\"is_valid_transaction_document\": true", "\"is_valid_transaction_document\": \"true\"");
+        assertThatThrownBy(() -> run(row)).isInstanceOf(ApiException.class);
+        assertThat(ReceiptExtractionService.systemPrompt(TODAY)).contains("\"is_valid_transaction_document\": null");
+        assertThat(ReceiptExtractionService.screenshotPrompt(TODAY))
+                .contains("\"is_valid_transaction_document\": true", "MUST be native JSON booleans");
+    }
+
 }

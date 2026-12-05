@@ -19,6 +19,7 @@ import my.unibudget.ledger.SummaryService.Summary;
 import my.unibudget.subscriptions.SubscriptionRepository;
 import my.unibudget.subscriptions.SubscriptionRules;
 import my.unibudget.plans.PlanRepository;
+import my.unibudget.reports.TngTrend;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -47,7 +48,10 @@ public class CopilotService {
             Do not promise returns or goal completion, and never say you made a payment, cancelled a subscription
             or edited a record: you cannot. Give concise, age-appropriate budgeting guidance; no investment, credit
             or other financial-product recommendations.
-            Reply in %s, in at most 4 short sentences of plain text (no Markdown, no lists, no links).""";
+            Reply in %s in plain text (no links or Markdown), with a brief interpretation and two practical next steps.
+            Do not merely restate the metrics. Explain a relevant trade-off and what the user could check or compare.
+            Stay within the supplied verified guidance and facts; avoid new numerical targets or guaranteed outcomes.
+            If information is incomplete, identify the limitation. At most six short sentences.""";
 
     private final AiChatClient ai;
     private final SummaryService summaries;
@@ -99,7 +103,32 @@ public class CopilotService {
                 plans.list(userId), profiles.profile(userId).monthlyIncomeSen(),
                 (int) tracked.stream().filter(SubscriptionRepository.Subscription::active).count(),
                 SubscriptionRules.monthlySen(annual), annual);
-        CopilotFacts.Reply local = CopilotFacts.answer(question, topic, source, snapshot);
+        CopilotFacts.Reply base = CopilotFacts.answer(question, topic, source, snapshot);
+        CopilotFacts.Reply local = CopilotFacts.withGuidance(base, question);
+        String verifiedGuidance = local.text().substring(base.text().length()).strip();
+        // TNG is a partial wallet data source; never add to current ledger figures or forecast.
+        if (local.factual() && List.of("overview", "spending", "forecast", "scenario").contains(local.topic())) {
+            LocalDate start = today.withDayOfMonth(1).minusMonths(1);
+            LocalDate end = today.withDayOfMonth(1);
+            TngTrend trend = TngTrend.of(ledger.tngAnalysis(userId, start, end), start, end);
+            if (trend.totals().count() > 0) {
+                String lang = CopilotFacts.language(question);
+                String label = switch (lang) {
+                    case "zh" -> "上月 TNG 已导入净支出（仅钱包数据）";
+                    case "ms" -> "Belanja bersih TNG bulan lalu (data dompet sahaja)";
+                    default -> "Previous month imported TNG net expenses (wallet only)";
+                };
+                String note = switch (lang) {
+                    case "zh" -> "上月已导入 TNG 钱包记录不代表全部消费，不与实时账本相加。比较非必要开支前先检查记录覆盖范围。";
+                    case "ms" -> "Rekod TNG bulan lalu hanya meliputi dompet, bukan semua belanja. Semak liputan sebelum membandingkan kos pilihan.";
+                    default -> "Previous-month imported TNG records cover only the wallet, not all spending. Check coverage before comparing optional costs.";
+                };
+                verifiedGuidance = verifiedGuidance + " " + note;
+                var metrics = new java.util.ArrayList<>(local.metrics());
+                metrics.add(new CopilotFacts.Metric(label, trend.totals().expensesSen()));
+                local = new CopilotFacts.Reply(local.text() + " " + note, local.title(), List.copyOf(metrics), local.bars(), local.links(), local.topic(), true);
+            }
+        }
         long revision = revisions.current(userId);
 
         String text = local.text();
@@ -107,12 +136,18 @@ public class CopilotService {
         if (local.factual() && ai.isEnabled()) {
             String polished = polish(question, local);
             if (polished != null) {
-                text = polished;
-                provider = "ilmu";
+                // A fluent rewrite cannot remove the verified actionable next steps.
+                String candidate = verifiedGuidance.isEmpty() || polished.contains(verifiedGuidance)
+                        ? polished : polished + "\n\n" + verifiedGuidance;
+                if (candidate.length() <= MAX_TEXT) {
+                    text = candidate;
+                    provider = "ilmu";
+                }
             }
         }
+        String replyTopic = local.topic();
         UUID conversation = history.findAlive(userId, conversationId)
-                .orElseGet(() -> history.create(userId, question, source, local.topic()));
+                .orElseGet(() -> history.create(userId, question, source, replyTopic));
         CopilotReply reply = new CopilotReply(text, local.title(), local.metrics(), local.bars(), local.links(),
                 local.topic(), conversation.toString(), requestId, provider, null);
         UUID turnId = history.addTurn(userId, conversation, question, reply);
@@ -136,7 +171,7 @@ public class CopilotService {
         }
         input.put("verifiedSummary", local.text());
         try {
-            String raw = ai.complete(SYSTEM_PROMPT.formatted(lang), json.writeValueAsString(input), 400, DEADLINE);
+            String raw = ai.complete(SYSTEM_PROMPT.formatted(lang), json.writeValueAsString(input), 600, DEADLINE);
             return valid(raw, local) ? raw.strip() : null;
         } catch (AiUnavailableException e) {
             return null;
