@@ -164,6 +164,48 @@ class LedgerIntegrationTest {
     }
 
     @Test
+    void notificationDraftRequiresExplicitTypeAndCategoryBeforeConfirmation() {
+        UUID u = onboarded(0);
+        var detected = inTx(() -> ledger.createDraft(u, new RecordInput("TNG payment", 650L, null,
+                "Uncategorised", "Notification Detector", TODAY, "", null, "detector-test", rev(u)))).data();
+        UUID id = detected.draft().draft().id();
+        assertThat(detected.draft().reviewStatus()).isEqualTo("NEEDS_REVIEW");
+        assertThat(detected.draft().draft().type()).isNull();
+        assertThat(detected.draft().draft().typeReview()).isTrue();
+        assertThat(detected.summary().balanceSen()).isEqualTo(85_000);
+        assertThat(detected.summary().monthExpenseSen()).isZero();
+        assertThat(detected.summary().draftCount()).isEqualTo(1);
+
+        // Editing only the category must not clear the unknown-type guard.
+        var categoryOnly = inTx(() -> ledger.updateDraft(u, id, new RecordInput(null, null, null,
+                "Food & Beverage", null, null, null, null, null, rev(u)))).data();
+        assertThat(categoryOnly.draft().draft().typeReview()).isTrue();
+        assertThat(categoryOnly.draft().reviewStatus()).isEqualTo("NEEDS_REVIEW");
+        var blocked = inTx(() -> ledger.confirm(u, List.of(id), rev(u))).data();
+        assertThat(blocked.confirmed()).isEmpty();
+        assertThat(blocked.skipped()).extracting(LedgerService.Skipped::reason).containsExactly("NEEDS_REVIEW");
+        assertThat(blocked.summary().balanceSen()).isEqualTo(85_000);
+
+        var reviewed = inTx(() -> ledger.updateDraft(u, id, new RecordInput("Campus lunch", null,
+                "Expense", null, null, null, null, null, null, rev(u)))).data();
+        assertThat(reviewed.draft().draft().typeReview()).isFalse();
+        assertThat(reviewed.draft().reviewStatus()).isEqualTo("READY");
+        assertThat(reviewed.summary().balanceSen()).isEqualTo(85_000);
+        var confirmed = inTx(() -> ledger.confirm(u, List.of(id), rev(u))).data();
+        assertThat(confirmed.confirmed()).extracting(LedgerRecord::id).containsExactly(id);
+        assertThat(confirmed.summary().balanceSen()).isEqualTo(84_350);
+    }
+
+    @Test
+    void notificationWithUnknownTypeCannotBeCreatedAsConfirmed() {
+        UUID u = onboarded(0);
+        assertThatThrownBy(() -> inTx(() -> ledger.create(u, new RecordInput("TNG payment", 650L, null,
+                "Other", "Notification Detector", TODAY, "", null, null, rev(u)))))
+                .isInstanceOf(my.unibudget.common.ValidationException.class);
+        assertThat(inTx(() -> summaries.balance(u))).isEqualTo(85_000);
+    }
+
+    @Test
     void exactImportFingerprintIsSkipped() {
         UUID u = onboarded(0);
         RecordInput row = new RecordInput("Campus Cafe", 1_250L, "Expense", "Food & Beverage", "TNG History Import",

@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class PreferenceService {
 
     public static final List<String> QUICK_ACTIONS = List.of("Voice", "Scan", "What-if", "Import", "Manual", "Plans",
-            "Subscriptions", "Inbox", "Reports", "Copilot");
+            "Subscriptions", "Inbox", "Reports", "Copilot", "Detector");
     public static final List<String> DEFAULT_QUICK_ACTIONS = List.of("Voice", "Scan", "What-if", "Import");
     /** RC6 moreLanguages, sent exactly as the app shows them. */
     public static final List<String> LANGUAGES = List.of("English", "Bahasa Melayu", "中文");

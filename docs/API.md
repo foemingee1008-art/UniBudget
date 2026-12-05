@@ -205,6 +205,7 @@ monthExpenseSen, monthIncomeSen, draftCount}`.
 | `POST /balance-adjustments` | `{correctedBalanceSen, reason (1–100), expectedRevision}` | `{adjustment: {id, deltaSen, reason, date, revision}, summary}`. `422 BALANCE_UNCHANGED` if it equals the current balance. Not income or spending. |
 | `GET /balance-adjustments` | `cursor`, `limit` | Paged correction history, newest first |
 
+- **Notification Detector:** a new record with source `Notification Detector` and omitted `type` retains a null type and `typeReview: true`. A draft with an unknown type cannot be confirmed until an explicit type is provided using the existing draft edit API. `Uncategorised` remains draft-only. This does not change defaults for other sources.
 - **Possible duplicate (RC6 `same`):** same trimmed lower-case name, amount, type and day, compared with
   confirmed records and with drafts that arrived **earlier**.
 - **Ledger writes before onboarding** return `409 ONBOARDING_REQUIRED`.
@@ -394,7 +395,7 @@ On PATCH, absent fields stay unchanged.
 
 | Field | Values | Default (used until the user saves) |
 |---|---|---|
-| `quickActions` | Ordered and unique, at most 5, from `Voice, Scan, What-if, Import, Manual, Plans, Subscriptions, Inbox, Reports, Copilot` | `Voice, Scan, What-if, Import` |
+| `quickActions` | Ordered and unique, at most 5, from `Voice, Scan, What-if, Import, Manual, Plans, Subscriptions, Inbox, Reports, Copilot, Detector` | `Voice, Scan, What-if, Import` |
 | `language` | Exactly RC6's labels: `English`, `Bahasa Melayu`, `中文` | `English` |
 | `renewals` | The global renewal-reminder switch. When `false`, `GET /subscriptions` returns no `upcomingIds`. | `true` |
 | `largerText`, `reduceMotion` | Optional. They may stay device-only. | `false` |

@@ -66,6 +66,24 @@ class MoreIntegrationTest {
     }
 
     @Test
+    void detectorQuickActionCanBeSavedWithoutChangingDefaultsOrSlotLimit() {
+        UUID u = TestDatabase.newAccount();
+        var defaults = List.of("Voice", "Scan", "What-if", "Import");
+        assertThat(prefs.view(u).quickActions()).isEqualTo(defaults);
+        var selected = List.of("Voice", "Scan", "What-if", "Import", "Detector");
+        assertThat(prefs.update(u, new PreferenceService.PreferencesPatch(selected, null, null, null, null))
+                .data().quickActions()).isEqualTo(selected);
+        assertThat(prefs.view(u).quickActions()).isEqualTo(selected);
+        assertThat(prefs.view(TestDatabase.newAccount()).quickActions()).isEqualTo(defaults);
+        for (var invalid : List.of(List.of("Detector", "Detector"),
+                List.of("Voice", "Scan", "What-if", "Import", "Detector", "Inbox"))) {
+            assertThatThrownBy(() -> prefs.update(u, new PreferenceService.PreferencesPatch(invalid, null, null, null, null)))
+                    .isInstanceOf(ValidationException.class);
+        }
+        assertThat(prefs.view(u).quickActions()).isEqualTo(selected);
+    }
+
+    @Test
     void avatarAcceptsOnlyRealJpgOrPng() {
         UUID u = TestDatabase.newAccount();
         AppUser me = new AppUser(u, "x@test.invalid");
