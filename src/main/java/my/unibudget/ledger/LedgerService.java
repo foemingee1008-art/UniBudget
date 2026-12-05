@@ -414,7 +414,10 @@ public class LedgerService {
     private static LedgerRepository.Fields fields(RecordInput in, LedgerRecord old) {
         String category = in.category() != null ? in.category()
                 : old != null ? old.category() : Vocabulary.UNCATEGORISED;
-        String type = in.type() != null ? in.type() : old != null ? old.type() : "Expense";
+        // Notification capture is not proof of a transaction type. Preserve unknown type
+        // until the existing Inbox editor supplies an explicit choice.
+        boolean detectorTypeUnknown = old == null && "Notification Detector".equals(in.source()) && in.type() == null;
+        String type = in.type() != null ? in.type() : old != null ? old.type() : detectorTypeUnknown ? null : "Expense";
         boolean categoryChanged = old != null && in.category() != null && !in.category().equals(old.category());
         String categoryStatus = categoryChanged ? "manual" : old != null ? old.categoryStatus() : null;
         return new LedgerRepository.Fields(
@@ -425,7 +428,7 @@ public class LedgerService {
                 in.date() != null ? in.date() : old != null ? old.date() : null,
                 in.note() != null ? in.note() : old != null ? old.note() : "",
                 categoryStatus,
-                old != null && in.type() == null && old.typeReview());
+                detectorTypeUnknown || (old != null && in.type() == null && old.typeReview()));
     }
 
     /** RC6 {@code valid} for a record that is (or stays) confirmed, reported per field. */
