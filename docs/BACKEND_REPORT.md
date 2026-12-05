@@ -10,7 +10,7 @@
   TNG history import, plans, subscriptions), the P1 AI gateway, and the **P2 / optional** routes (preferences,
   profile picture, support tickets, AI conversation history) and the **Supplement 09 voice and receipt routes**
   (option B; see section 6).
-- **Testing:** 133 automated tests pass, plus a manual live ILMU check.
+- **Testing:** 137 automated tests pass, plus a manual live ILMU check.
 - **Staging:** the backend is live on staging for phone testing.
 - **Frontend:** no RC6 frontend file was changed.
 
@@ -99,7 +99,7 @@ The RC6 rules were ported from the Dart source rather than redesigned:
 
 ## 5. Tests
 
-**133 automated tests, all passing.** The database tests run against a separate disposable Supabase test
+**137 automated tests, all passing.** The database tests run against a separate disposable Supabase test
 project, never production data.
 
 | Group | Tests | What they cover |

@@ -37,6 +37,9 @@ public class IlmuChatClient implements AiChatClient {
     public IlmuChatClient(AppProperties properties, RestClient.Builder builder) {
         this.config = properties.ilmu();
         this.builder = builder;
+        // Configuration status only: never the key itself.
+        log.info("ILMU {}: text={}, vision={}, asr={}", config.enabled() ? "enabled" : "disabled (no ILMU_API_KEY)",
+                config.model(), config.visionModel(), config.asrModel());
     }
 
     @Override
@@ -100,6 +103,12 @@ public class IlmuChatClient implements AiChatClient {
         } catch (RestClientException e) {
             log.warn("ILMU transcription failed: {}", e.getClass().getSimpleName());
             throw new AiUnavailableException("ILMU transcription failed", e);
+        } catch (AiUnavailableException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // Anything else (bad header value, unexpected body) must still fall back, never become a 500.
+            log.warn("ILMU transcription failed: {}", e.getClass().getSimpleName());
+            throw new AiUnavailableException("ILMU transcription failed", e);
         }
     }
 
@@ -132,6 +141,12 @@ public class IlmuChatClient implements AiChatClient {
             log.warn("ILMU request failed: HTTP {}", e.getStatusCode().value());
             throw new AiUnavailableException("ILMU request failed with HTTP " + e.getStatusCode().value(), e);
         } catch (RestClientException e) {
+            log.warn("ILMU request failed: {}", e.getClass().getSimpleName());
+            throw new AiUnavailableException("ILMU request failed", e);
+        } catch (AiUnavailableException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            // Anything else (bad header value, unexpected body) must still fall back, never become a 500.
             log.warn("ILMU request failed: {}", e.getClass().getSimpleName());
             throw new AiUnavailableException("ILMU request failed", e);
         }
