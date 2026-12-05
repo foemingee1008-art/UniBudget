@@ -107,4 +107,23 @@ public class AiCaptureApiController {
         String source = "receipt".equals(k) ? "Receipt Scan" : "Screenshot Scan";
         return ApiResponse.of(receipts.extract(img.data(), img.contentType(), source, requestId));
     }
+
+    @PostMapping(value = "/receipt/extract-batch", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "One screenshot to all independently completed transaction drafts (review only)",
+            description = "JPG or PNG, at most 5 MB and eight completed transactions. Incomplete or blocked batches "
+                    + "cannot be saved by the app. Shares the existing receipt rate limit. No financial writes.")
+    public ApiResponse<ReceiptExtractionService.ScreenshotBatch> extractScreenshotBatch(
+            @AuthenticationPrincipal AppUser user, @RequestPart("image") MultipartFile image,
+            @RequestParam(required = false) String requestId) {
+        new ValidationException.Collector()
+                .check(requestId == null || requestId.length() <= 128, "requestId", "At most 128 characters.")
+                .throwIfAny();
+        Images.Image img = Images.check(image);
+        if (img == null) {
+            throw new ValidationException(Map.of("image", "Use a JPG or PNG image of at most 5 MB."));
+        }
+        limiter.check(user.id(), "receipt-extract", RECEIPT_PER_MINUTE);
+        return ApiResponse.of(receipts.extractScreenshotBatch(img.data(), img.contentType(), requestId));
+    }
+
 }
