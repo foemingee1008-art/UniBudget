@@ -9,6 +9,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import my.unibudget.ledger.Vocabulary;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -21,6 +24,8 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Service
 public class ReceiptExtractionService {
+
+    private static final Logger log = LoggerFactory.getLogger(ReceiptExtractionService.class);
 
     static final String PROMPT_VERSION = "receipt-v0.1";
     static final Duration DEADLINE = Duration.ofSeconds(45);
@@ -160,12 +165,21 @@ public class ReceiptExtractionService {
             throw ExtractionRules.unavailable("Scanning");
         }
         LocalDate today = LocalDate.now(clock);
+        String raw;
         try {
-            String raw = ai.completeWithImage(screenshotPrompt(today),
+            raw = ai.completeWithImage(screenshotPrompt(today),
                     "Extract every independently completed transaction shown in this image. Return JSON only.",
                     image, mimeType, 5000, DEADLINE);
+        } catch (AiUnavailableException e) {
+            // IlmuChatClient has already logged the HTTP status or exception type.
+            throw ExtractionRules.unavailable("Scanning");
+        }
+        try {
             return validateScreenshotBatch(raw, today, requestId);
-        } catch (AiUnavailableException | StrictJson.Malformed e) {
+        } catch (StrictJson.Malformed e) {
+            // Only the failed check and the answer length (to spot a cut-off answer): never the answer itself.
+            log.warn("Screenshot batch answer rejected [{}]: {} (answer length {} chars)",
+                    MDC.get("requestId"), e.getMessage(), raw.length());
             throw ExtractionRules.unavailable("Scanning");
         }
     }
@@ -185,8 +199,14 @@ public class ReceiptExtractionService {
         if (entries.isEmpty()) {
             blocks.add("NO_COMPLETED_TRANSACTIONS");
         }
-        for (JsonNode entry : entries) {
-            ReceiptReview review = validate(entry.toString(), "Screenshot Scan", today, requestId);
+        for (int i = 0; i < entries.size(); i++) {
+            JsonNode entry = entries.get(i);
+            ReceiptReview review;
+            try {
+                review = validate(entry.toString(), "Screenshot Scan", today, requestId);
+            } catch (StrictJson.Malformed e) {
+                throw new StrictJson.Malformed("transaction " + (i + 1) + ": " + e.getMessage());
+            }
             if (!review.validDocument() || review.batchBlocked() || review.draft() == null) {
                 if (!blocks.contains("UNRESOLVED_TRANSACTION")) {
                     blocks.add("UNRESOLVED_TRANSACTION");

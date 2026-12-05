@@ -174,4 +174,17 @@ class ReceiptExtractionTest {
         }
     }
 
+
+    @Test
+    void rejectedScreenshotAnswerNamesTheFailedCheckButNoContent() {
+        String valid = answer(true, "2026-12-01", null, null, null, 1250L, "Food & Beverage", 0.9);
+        String noTax = valid.replace("INV-1001", "TEST-2").replace("\"tax_sen\": null,", "\"secret_note\": \"x\",");
+        var service = service(new FakeAi(null));
+        assertThatThrownBy(() -> service.validateScreenshotBatch(batch(true, valid, noTax), TODAY, null))
+                .isInstanceOf(StrictJson.Malformed.class)
+                .hasMessage("transaction 2: answer keys differ from the schema (missing: tax_sen; unexpected: 1)");
+        assertThatThrownBy(() -> service.validateScreenshotBatch(
+                "{\"complete\":true,\"transactions\":[],\"limitations\":[],\"transaction_count\":0}", TODAY, null))
+                .hasMessage("screenshot batch keys differ from the schema (missing: none; unexpected: 1)");
+    }
 }

@@ -54,7 +54,11 @@ final class StrictJson {
             seen.add(e.getKey());
         }
         if (!seen.equals(keys)) {
-            throw new Malformed(where + " keys differ from the schema");
+            // Names only the schema's own missing keys; unexpected keys come from the model, so only count them.
+            List<String> missing = keys.stream().filter(k -> !seen.contains(k)).sorted().toList();
+            long unexpected = seen.stream().filter(k -> !keys.contains(k)).count();
+            throw new Malformed(where + " keys differ from the schema (missing: "
+                    + (missing.isEmpty() ? "none" : String.join(", ", missing)) + "; unexpected: " + unexpected + ")");
         }
     }
 
