@@ -111,4 +111,67 @@ class ReceiptExtractionTest {
                 .isInstanceOf(ApiException.class);
         assertThat(down.imageTypes).containsExactly("image/png");
     }
+
+    private static String batch(boolean complete, String... rows) {
+        return "{\"complete\":" + complete + ",\"transactions\":[" + String.join(",", rows)
+                + "],\"limitations\":[]}";
+    }
+
+    @Test
+    void screenshotThreeTransactionsStayIndependent() {
+        String first = answer(true, "2026-12-01", null, null, null, 1250L, "Food & Beverage", 0.9);
+        String second = answer(true, "2026-12-01", null, null, null, 800L, "Transport", 0.9)
+                .replace("INV-1001", "TEST-1002");
+        String third = answer(true, "2026-12-01", null, null, null, 540L, "Shopping", 0.9)
+                .replace("INV-1001", "TEST-1003");
+        FakeAi ai = new FakeAi(batch(true, first, second, third));
+        var result = service(ai).extractScreenshotBatch(new byte[] {1}, "image/png", "batch-test");
+        assertThat(result.complete()).isTrue();
+        assertThat(result.batchBlocked()).isFalse();
+        assertThat(result.transactionCount()).isEqualTo(3);
+        assertThat(result.reviews()).extracting(r -> r.draft().amountSen()).containsExactly(1250L, 800L, 540L);
+        assertThat(result.reviews()).allSatisfy(r -> {
+            assertThat(r.draft().source()).isEqualTo("Screenshot Scan");
+            assertThat(r.draft().type()).isNull();
+            assertThat(r.requiresUserConfirmation()).isTrue();
+        });
+        assertThat(ai.imageTypes).containsExactly("image/png");
+    }
+
+    @Test
+    void screenshotReceiptLineItemsDoNotBecomeTransactions() {
+        String receipt = answer(true, "2026-12-01", 2600L, 144L, 200L, 2544L, "Shopping", 0.9);
+        var result = service(new FakeAi(batch(true, receipt)))
+                .extractScreenshotBatch(new byte[] {1}, "image/jpeg", null);
+        assertThat(result.transactionCount()).isEqualTo(1);
+        assertThat(result.reviews().getFirst().draft().amountSen()).isEqualTo(2544L);
+    }
+
+    @Test
+    void incompleteEmptyOrUnsafeScreenshotCannotBeSaved() {
+        String valid = answer(true, "2026-12-01", null, null, null, 1250L, "Shopping", 0.9);
+        String missing = answer(true, "2026-12-01", null, null, null, null, "Shopping", 0.9)
+                .replace("INV-1001", "TEST-1002");
+        String foreign = valid.replace("\"currency\": \"MYR\"", "\"currency\": \"SGD\"")
+                .replace("INV-1001", "TEST-1003");
+        String noCurrency = valid.replace("\"currency\": \"MYR\"", "\"currency\": null");
+        for (String response : new String[] {batch(false, valid), batch(true), batch(true, valid, missing),
+                batch(true, valid, foreign), batch(true, noCurrency), batch(true, valid, valid)}) {
+            assertThat(service(new FakeAi(response)).extractScreenshotBatch(new byte[] {1}, "image/png", null)
+                    .batchBlocked()).isTrue();
+        }
+    }
+
+    @Test
+    void screenshotRejectsMalformedOrOversizedBatchInsteadOfTruncating() {
+        String row = answer(true, "2026-12-01", null, null, null, 1250L, "Shopping", 0.9);
+        String[] tooMany = new String[ReceiptExtractionService.SCREENSHOT_MAX_ROWS + 1];
+        java.util.Arrays.fill(tooMany, row);
+        for (String response : new String[] {"{}", batch(true, tooMany), batch(true, row.replace(
+                "\"total_amount_sen\": 1250", "\"total_amount_sen\": 12.5"))}) {
+            assertThatThrownBy(() -> service(new FakeAi(response))
+                    .extractScreenshotBatch(new byte[] {1}, "image/png", null)).isInstanceOf(ApiException.class);
+        }
+    }
+
 }
