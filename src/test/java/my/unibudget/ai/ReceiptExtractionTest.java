@@ -187,4 +187,24 @@ class ReceiptExtractionTest {
                 "{\"complete\":true,\"transactions\":[],\"limitations\":[],\"transaction_count\":0}", TODAY, null))
                 .hasMessage("screenshot batch keys differ from the schema (missing: none; unexpected: 1)");
     }
+
+    @Test
+    void quotedBooleansAreRejectedAndTheLogNamesTheTypeNotTheValue() {
+        // The staging failure: the model wrote "true" for is_valid_transaction_document.
+        String quoted = answer(true, "2026-12-01", null, null, null, 1250L, "Food & Beverage", 0.9)
+                .replace("\"is_valid_transaction_document\": true", "\"is_valid_transaction_document\": \"true\"");
+        assertThatThrownBy(() -> service(new FakeAi(null)).validateScreenshotBatch(batch(true, quoted), TODAY, null))
+                .hasMessage("transaction 1: is_valid_transaction_document is not a boolean (got string)");
+        String decimal = answer(true, "2026-12-01", null, null, null, 1250L, "Food & Beverage", 0.9)
+                .replace("\"total_amount_sen\": 1250", "\"total_amount_sen\": 12.5");
+        assertThatThrownBy(() -> service(new FakeAi(null)).validateScreenshotBatch(batch(true, decimal), TODAY, null))
+                .hasMessage("transaction 1: total_amount_sen is not an integer (got decimal)");
+    }
+
+    @Test
+    void screenshotPromptSpellsOutStrictJsonTypes() {
+        String prompt = ReceiptExtractionService.screenshotPrompt(TODAY);
+        assertThat(prompt).contains("(\"true\", \"1250\" and \"0.9\" are wrong)", "never \"null\", \"\" or 0",
+                "set is_valid_transaction_document and manual_review_required to true or false");
+    }
 }

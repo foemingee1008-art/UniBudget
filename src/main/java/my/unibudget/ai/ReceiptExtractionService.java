@@ -121,7 +121,7 @@ public class ReceiptExtractionService {
     }
 
     static final int SCREENSHOT_MAX_ROWS = 8;
-    static final String SCREENSHOT_PROMPT_VERSION = "screenshot-batch-v1";
+    static final String SCREENSHOT_PROMPT_VERSION = "screenshot-batch-v2";
 
     /** A review-only result. Incomplete or unsafe batches are never eligible for draft creation. */
     public record ScreenshotBatch(List<ReceiptReview> reviews, int transactionCount, boolean complete,
@@ -154,7 +154,13 @@ public class ReceiptExtractionService {
                 Always requires_user_confirmation=true. Never create or confirm any financial record.
                 Return JSON only with exactly these outer keys: complete (boolean), transactions (array of 0–%d
                 objects), limitations (array of short strings). complete=true only if all visible completed
-                transactions were covered. Use this exact schema for EACH transaction:
+                transactions were covered.
+                JSON types are strict. Write booleans as true or false and numbers as plain digits, never in
+                quotes ("true", "1250" and "0.9" are wrong). Every amount is an integer in sen (RM12.50 = 1250).
+                Write a missing value as null, never "null", "" or 0. The nulls in the schema are placeholders:
+                set is_valid_transaction_document and manual_review_required to true or false for every
+                transaction, and replace every other null that the image shows.
+                Use this exact schema for EACH transaction:
                 %s
                 """.formatted(today, SCREENSHOT_MAX_ROWS,
                 String.join(", ", ExtractionRules.BENCHMARK_CATEGORIES), SCREENSHOT_MAX_ROWS, TEMPLATE);

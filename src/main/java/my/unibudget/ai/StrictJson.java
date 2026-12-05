@@ -44,10 +44,21 @@ final class StrictJson {
         return node;
     }
 
+    /** The JSON type that arrived instead (never the value), so a rejected answer can be diagnosed from logs. */
+    static String got(JsonNode v) {
+        if (v == null || v.isMissingNode()) {
+            return " (got nothing)";
+        }
+        if (v.isNumber() && !v.isIntegralNumber()) {
+            return " (got decimal)";
+        }
+        return " (got " + v.getNodeType().name().toLowerCase(java.util.Locale.ROOT) + ")";
+    }
+
     /** The object must have exactly these keys: none missing, none extra. */
     static void exactKeys(JsonNode node, Set<String> keys, String where) {
         if (!node.isObject()) {
-            throw new Malformed(where + " is not an object");
+            throw new Malformed(where + " is not an object" + got(node));
         }
         Set<String> seen = new HashSet<>();
         for (Map.Entry<String, JsonNode> e : node.properties()) {
@@ -69,7 +80,7 @@ final class StrictJson {
             return null;
         }
         if (!v.isString()) {
-            throw new Malformed(key + " is not a string");
+            throw new Malformed(key + " is not a string" + got(v));
         }
         String s = v.asString().replaceAll("\\p{Cntrl}", " ").strip();
         if (s.length() > max) {
@@ -85,7 +96,7 @@ final class StrictJson {
             return null;
         }
         if (!v.isIntegralNumber() || !v.canConvertToLong()) {
-            throw new Malformed(key + " is not an integer");
+            throw new Malformed(key + " is not an integer" + got(v));
         }
         long n = v.longValue();
         if (n < 0 || n > 9_999_999_999L) {
@@ -97,7 +108,7 @@ final class StrictJson {
     static boolean bool(JsonNode node, String key) {
         JsonNode v = node.get(key);
         if (v == null || !v.isBoolean()) {
-            throw new Malformed(key + " is not a boolean");
+            throw new Malformed(key + " is not a boolean" + got(v));
         }
         return v.booleanValue();
     }
@@ -115,7 +126,7 @@ final class StrictJson {
             return null;
         }
         if (!v.isNumber()) {
-            throw new Malformed(key + " is not a number");
+            throw new Malformed(key + " is not a number" + got(v));
         }
         double d = v.doubleValue();
         if (!Double.isFinite(d) || d < 0 || d > 1) {
@@ -127,7 +138,7 @@ final class StrictJson {
     static List<JsonNode> array(JsonNode node, String key, int maxItems) {
         JsonNode v = node.get(key);
         if (v == null || !v.isArray()) {
-            throw new Malformed(key + " is not an array");
+            throw new Malformed(key + " is not an array" + got(v));
         }
         if (v.size() > maxItems) {
             throw new Malformed(key + " has too many items");
