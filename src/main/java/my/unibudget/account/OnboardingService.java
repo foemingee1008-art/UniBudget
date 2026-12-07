@@ -88,7 +88,17 @@ public class OnboardingService {
             Long goalAllocationSen,
             LocalDate goalDate,
             @Size(max = 500) List<@Valid HistoryRow> history,
-            @NotNull Long expectedRevision) {
+            @NotNull Long expectedRevision,
+            Long essentialMonthlySen) {
+
+        /** Without the optional monthly essential budget (financial model v2). */
+        public CompleteRequest(String name, Long balanceSen, Long incomeSen, String incomeFrequency, Long essentialSen,
+                               Long reserveSen, String goalName, String goalTerm, Long goalTargetSen,
+                               Long goalAllocationSen, LocalDate goalDate, List<HistoryRow> history,
+                               Long expectedRevision) {
+            this(name, balanceSen, incomeSen, incomeFrequency, essentialSen, reserveSen, goalName, goalTerm,
+                    goalTargetSen, goalAllocationSen, goalDate, history, expectedRevision, null);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -129,6 +139,9 @@ public class OnboardingService {
             c.check(v >= 0 && v <= Vocabulary.MAX_ONBOARDING_SEN, (String) f[0],
                     "Must be between 0 and 99,999,999,999 sen.");
         }
+        c.check(req.essentialMonthlySen() == null || (req.essentialMonthlySen() >= 0
+                        && req.essentialMonthlySen() <= Vocabulary.MAX_SETTINGS_SEN), "essentialMonthlySen",
+                "Must be between 0 and 99,999,999 sen.");
         c.check(Vocabulary.INCOME_FREQUENCIES.contains(frequency), "incomeFrequency",
                 "Use one of " + Vocabulary.INCOME_FREQUENCIES + ".");
         if (hasGoal) {
@@ -158,6 +171,9 @@ public class OnboardingService {
         profiles.updateName(userId, req.name().strip());
         profiles.completeOnboarding(userId, req.balanceSen(), req.incomeSen(), frequency, req.essentialSen(),
                 req.reserveSen(), LocalDate.now(clock).withDayOfMonth(1));
+        if (req.essentialMonthlySen() != null) {
+            profiles.updateEssentialMonthly(userId, req.essentialMonthlySen());
+        }
         if (hasGoal) {
             // RC6 PlanningStore: the onboarding goal becomes a pinned plan with the allocation reserved.
             plans.insert(userId, goalName, term, target, 0, allocation, req.goalDate(), true, 1);

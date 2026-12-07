@@ -43,7 +43,12 @@ public class AccountApiController {
     }
 
     public record ProfilePatch(Long incomeSen, String incomeFrequency, Long essentialSen, Long reserveSen,
-                               Long expectedRevision) {
+                               Long expectedRevision, Long essentialMonthlySen) {
+    }
+
+    /** Financial model v2: this month's essential budget and what it covers. */
+    public record EssentialConfirm(java.time.LocalDate periodStart, String kind, Long periodBudgetSen,
+                                   Long monthlyBudgetSen, Long expectedRevision) {
     }
 
     @GetMapping("/bootstrap")
@@ -94,6 +99,20 @@ public class AccountApiController {
     public ApiResponse<ProfileService.ProfileResult> updateProfile(@AuthenticationPrincipal AppUser user,
                                                                    @RequestBody ProfilePatch body) {
         return profiles.update(user.id(), body.incomeSen(), body.incomeFrequency(), body.essentialSen(),
-                body.reserveSen(), body.expectedRevision());
+                body.reserveSen(), body.essentialMonthlySen(), body.expectedRevision());
+    }
+
+    @PostMapping("/essential-budget/confirm")
+    @Operation(summary = "Confirm this month's essential budget (financial model v2)",
+            description = "Requires Idempotency-Key and expectedRevision. kind FULL_PERIOD (the whole month: spending "
+                    + "already recorded is subtracted) or REMAINING (still due from now). periodStart must be the "
+                    + "current month. Never changes cash. 409 FEATURE_NOT_ACTIVE unless FINANCIAL_MODEL=v2.")
+    public ResponseEntity<String> confirmEssential(@AuthenticationPrincipal AppUser user,
+            @RequestHeader(value = IdempotencyService.HEADER, required = false) String key,
+            @RequestBody EssentialConfirm body) {
+        return idempotency.execute(user.id(), key, "POST /essential-budget/confirm", body,
+                () -> new IdempotencyService.Result(HttpStatus.OK, profiles.confirmEssentialBudget(user.id(),
+                        body.periodStart(), body.kind(), body.periodBudgetSen(), body.monthlyBudgetSen(),
+                        body.expectedRevision())));
     }
 }

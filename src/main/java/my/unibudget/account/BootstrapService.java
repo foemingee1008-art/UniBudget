@@ -92,7 +92,7 @@ public class BootstrapService {
                 profiles.profile(userId),
                 draft,
                 summaries.summary(userId),
-                truncated ? records.subList(0, MAX_RECORDS) : records,
+                ledgerService.withEffects(userId, truncated ? records.subList(0, MAX_RECORDS) : records),
                 truncated,
                 ledgerService.draftViews(userId),
                 plans.views(userId),

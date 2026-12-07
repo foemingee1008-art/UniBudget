@@ -31,7 +31,18 @@ public record LedgerRecord(
         @JsonIgnore Long draftOrder,
         Instant createdAt,
         Instant updatedAt,
-        @V2Field String fundingSource) {
+        @V2Field String fundingSource,
+        @JsonIgnore String effect) {
+
+    /** A record with a funding source whose allocation has not been computed. */
+    public LedgerRecord(UUID id, String status, String name, Long amountSen, String currency, String type,
+                        String category, String source, LocalDate date, String note, boolean history,
+                        boolean duplicateResolved, String importFingerprint, String categoryStatus,
+                        boolean typeReview, Long draftOrder, Instant createdAt, Instant updatedAt,
+                        String fundingSource) {
+        this(id, status, name, amountSen, currency, type, category, source, date, note, history, duplicateResolved,
+                importFingerprint, categoryStatus, typeReview, draftOrder, createdAt, updatedAt, fundingSource, null);
+    }
 
     /** A record without a funding source (the fields before financial model v2). */
     public LedgerRecord(UUID id, String status, String name, Long amountSen, String currency, String type,
@@ -39,7 +50,7 @@ public record LedgerRecord(
                         boolean duplicateResolved, String importFingerprint, String categoryStatus,
                         boolean typeReview, Long draftOrder, Instant createdAt, Instant updatedAt) {
         this(id, status, name, amountSen, currency, type, category, source, date, note, history, duplicateResolved,
-                importFingerprint, categoryStatus, typeReview, draftOrder, createdAt, updatedAt, null);
+                importFingerprint, categoryStatus, typeReview, draftOrder, createdAt, updatedAt, null, null);
     }
 
     public static final String DRAFT = "draft";
@@ -48,6 +59,22 @@ public record LedgerRecord(
     @JsonProperty("hasImportFingerprint")
     public boolean hasImportFingerprint() {
         return importFingerprint != null;
+    }
+
+    /**
+     * Which allocation this record uses (docs/FINANCIAL_MODEL_V2.md §3): PENDING, HISTORY, INCOME, TRANSFER,
+     * SUBSCRIPTION, ESSENTIAL, OUTSIDE_PERIOD or FLEXIBLE. A financial model v2 field.
+     */
+    @V2Field
+    @JsonProperty("fundingEffect")
+    public String fundingEffect() {
+        return effect != null ? effect : Allocations.contextFree(this);
+    }
+
+    public LedgerRecord withEffect(String effect) {
+        return new LedgerRecord(id, status, name, amountSen, currency, type, category, source, date, note, history,
+                duplicateResolved, importFingerprint, categoryStatus, typeReview, draftOrder, createdAt, updatedAt,
+                fundingSource, effect);
     }
 
     @JsonIgnore

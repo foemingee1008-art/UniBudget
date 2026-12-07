@@ -523,3 +523,62 @@ strategy; the team chooses when to set it.
   - the reported Google payment.
 
   One existing test fixture was corrected: it filed "Lunch" under the Subscriptions category.
+
+### Step 2: done (not deployed)
+
+All of it is inactive until `FINANCIAL_MODEL=v2`. In `v1` responses are unchanged; in `fields` the new fields
+appear with v1 numbers.
+
+- **`Allocations`:** the single place that decides which allocation each confirmed transaction uses.
+  - It is computed on read, inside the caller's transaction, and nothing is stored, so edits, deletions and
+    replays cannot double-count.
+  - Precedence: a payment that settles a subscription renewal comes first, then an eligible ESSENTIAL record,
+    then flexible.
+  - Settling means a unique legacy exact match: same name key, amount and date as an active reserved
+    subscription. In `v2`, with two or more identical payments none settles and the reserve stays until one is
+    linked (step 3).
+- **Summary `essential` object:**
+  - Fields: `calculation` (`STATIC` in v1/fields, `DYNAMIC` in v2), `periodStart`, `periodEnd`, `windowFrom`,
+    `basisKind`, `monthlyBudgetSen`, `periodBudgetSen`, `usedSen`, `remainingSen`, `status`,
+    `provisionalSource` and `previousAmountWasPartial`.
+  - `used = max(0, Σ expenses − Σ refunds)` and `remaining = max(0, budget − used)`, so refunds offset
+    overspending first.
+  - The window follows §11.1:
+    - `FULL_PERIOD`: the whole month.
+    - `REMAINING`: a record counts if it is dated after the boundary day, or dated that same day and created at
+      or after the boundary.
+  - A new month the user has not confirmed is `NEEDS_CONFIRMATION`, with a provisional `FULL_PERIOD` budget
+    taken from `essentialMonthlySen`, or else from last month's amount.
+- **`planned` in v2:** uses the remaining essential amount instead of `essentialSen`. In v1 and fields, planned
+  is identical to today.
+- **`fundingEffect`:** on records in `GET /transactions`, create, update, draft confirmation and bootstrap.
+  - Values: `PENDING`, `HISTORY`, `INCOME`, `TRANSFER`, `SUBSCRIPTION`, `ESSENTIAL`, `OUTSIDE_PERIOD` or
+    `FLEXIBLE`.
+  - It is computed only when the field is shown, so v1 does no extra work.
+- **`POST /essential-budget/confirm`:**
+  - Takes `periodStart` (must be the current month), `kind` (`FULL_PERIOD` or `REMAINING`), `periodBudgetSen`,
+    an optional `monthlyBudgetSen` and `expectedRevision`. Requires `Idempotency-Key`.
+  - Boundary: `FULL_PERIOD` → the 1st, 00:00 MYT; `REMAINING` → now.
+  - Returns `{profile, summary}`. Returns `409 FEATURE_NOT_ACTIVE` unless v2. Never changes cash.
+- **`essentialMonthlySen`:**
+  - On `GET`/`PATCH /financial-profile` (null on PATCH = unchanged).
+  - Optional in `POST /onboarding/complete`.
+- **What-if:** an optional `fundingSource` (Spending only).
+  - In v2, `ESSENTIAL` splits the amount into `coveredByEssentialSen` (up to the remaining budget) and
+    `uncoveredSen`. Only the uncovered part lowers flexible; cash still falls by the whole amount.
+  - In v1 the field is accepted and ignored.
+- **Copilot:** reads the same summary, so its planned and flexible figures always match the dashboard.
+- **Forecast:** unchanged in every mode. It projects from the balance only, which no allocation changes.
+- **Subscriptions in v2:** the reserve uses the same "exactly one payment settles" rule as `Allocations`.
+- **Capabilities:** `fundingSource` and `essentialBudget` are `true` only in v2.
+- **Tests:** 10 new integration tests against the test database:
+  - the same-day boundary (RM25 before, RM200 after);
+  - overspend and refunds;
+  - `FULL_PERIOD` and `REMAINING` confirmation and its validation;
+  - `409` outside v2;
+  - the provisional month;
+  - subscription exclusivity, including the ambiguous duplicate;
+  - backdated records;
+  - fields-mode consistency;
+  - the what-if split;
+  - v1 unchanged.

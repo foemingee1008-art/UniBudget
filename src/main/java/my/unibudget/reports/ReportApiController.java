@@ -31,7 +31,8 @@ public class ReportApiController {
     public record ForecastRequest(Integer days, Long expectedIncomeSen, Long expectedOutflowSen) {
     }
 
-    public record WhatIfRequest(String mode, Long amountSen) {
+    /** {@code fundingSource} (financial model v2, Spending only): ESSENTIAL or FLEXIBLE (default). */
+    public record WhatIfRequest(String mode, Long amountSen, String fundingSource) {
     }
 
     @GetMapping("/dashboard/summary")
@@ -62,6 +63,6 @@ public class ReportApiController {
     @Operation(summary = "Read-only scenario: Spending | Plans | Income | Recurring", description = "Never changes data.")
     public ApiResponse<ReportService.ScenarioView> whatIf(@AuthenticationPrincipal AppUser user,
                                                           @RequestBody WhatIfRequest body) {
-        return reports.whatIf(user.id(), body.mode(), body.amountSen());
+        return reports.whatIf(user.id(), body.mode(), body.amountSen(), body.fundingSource());
     }
 }

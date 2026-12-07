@@ -89,27 +89,49 @@ public final class SubscriptionRules {
         return ChronoUnit.DAYS.between(today, date);
     }
 
-    /** True when this subscription's reserve counts toward planned funds today. */
+    /** True when this subscription's reserve counts toward planned funds today (RC6 rule). */
     public static boolean reserveCounts(Tracked s, List<Payment> payments, LocalDate today) {
+        return reserveCounts(s, payments, today, false);
+    }
+
+    /**
+     * {@code v2} (financial model v2, docs/FINANCIAL_MODEL_V2.md §11.3): a renewal is settled only by
+     * <b>exactly one</b> exact payment. With two or more identical payments none settles and the reserve stays
+     * until the user links one, so one payment can never release a reserve that another also claims. RC6 releases
+     * the reserve on any exact payment.
+     */
+    public static boolean reserveCounts(Tracked s, List<Payment> payments, LocalDate today, boolean v2) {
         if (!s.active() || !s.reserve() || s.date() == null) {
             return false;
         }
         long d = daysUntil(s.date(), today);
-        return d >= 0 && d <= RESERVE_WINDOW_DAYS && !renewalAlreadyRecorded(s, payments);
+        if (d < 0 || d > RESERVE_WINDOW_DAYS) {
+            return false;
+        }
+        long matches = exactPayments(s, payments);
+        return v2 ? matches != 1 : matches == 0;
     }
 
-    /** An exact confirmed payment for this renewal (same name key, date and amount) is already in cash. */
-    static boolean renewalAlreadyRecorded(Tracked s, List<Payment> payments) {
-        String key = nameKey(s.name());
-        return payments.stream().anyMatch(p -> p.date() != null && p.date().equals(s.date())
-                && p.amountSen() == s.amountSen() && nameKey(p.name()).equals(key));
+    /** Exact confirmed payments for this renewal: same name key, date and amount. */
+    public static long exactPayments(Tracked s, List<Payment> payments) {
+        return payments.stream().filter(p -> isExactPayment(s, p.name(), p.amountSen(), p.date())).count();
+    }
+
+    /** A payment with this name, amount and date exactly matches the subscription's renewal. */
+    public static boolean isExactPayment(Tracked s, String name, long amountSen, LocalDate date) {
+        return s.date() != null && date != null && date.equals(s.date()) && amountSen == s.amountSen()
+                && name != null && nameKey(name).equals(nameKey(s.name()));
     }
 
     /** RC6 subscriptionSen: eligible renewal reserves (each counted once). */
     public static long reserveSen(List<? extends Tracked> subs, List<Payment> payments, LocalDate today) {
+        return reserveSen(subs, payments, today, false);
+    }
+
+    public static long reserveSen(List<? extends Tracked> subs, List<Payment> payments, LocalDate today, boolean v2) {
         long total = 0;
         for (Tracked s : subs) {
-            if (reserveCounts(s, payments, today)) {
+            if (reserveCounts(s, payments, today, v2)) {
                 total = Math.addExact(total, s.amountSen());
             }
         }

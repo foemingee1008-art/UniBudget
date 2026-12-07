@@ -38,6 +38,7 @@ public class SubscriptionService {
     private final ProfileRepository profiles;
     private final Clock clock;
     private final boolean phaseA;
+    private final boolean v2;
 
     @Autowired
     public SubscriptionService(SubscriptionRepository subs, SummaryService summaries, RevisionGuard revisions,
@@ -48,6 +49,7 @@ public class SubscriptionService {
         this.profiles = profiles;
         this.clock = clock;
         this.phaseA = model.phaseA();
+        this.v2 = model.v2();
     }
 
     /** Phase A detection on (tests and tools). */
@@ -193,7 +195,7 @@ public class SubscriptionService {
         List<SubscriptionView> views = all.stream().map(s -> new SubscriptionView(s.id(), s.name(), s.amountSen(),
                 s.cycle(), s.date(), s.reminder(), s.reserve(), s.active(),
                 SubscriptionRules.annualSen(s.cycle(), s.amountSen()),
-                SubscriptionRules.reserveCounts(s, payments, today))).toList();
+                SubscriptionRules.reserveCounts(s, payments, today, v2))).toList();
         List<SuggestionView> suggestions = new ArrayList<>();
         for (Candidate c : suggestions(subs.unresolvedCandidates(userId, today, phaseA))) {
             String key = SubscriptionRules.nameKey(c.name());
@@ -209,7 +211,7 @@ public class SubscriptionService {
         return new Overview(views, suggestions,
                 SubscriptionRules.upcoming(all, today, reminders).stream().map(Subscription::id).toList(),
                 active, unknown, SubscriptionRules.monthlySen(annual), annual,
-                SubscriptionRules.reserveSen(all, payments, today), reminders);
+                SubscriptionRules.reserveSen(all, payments, today, v2), reminders);
     }
 
     /**
@@ -246,7 +248,7 @@ public class SubscriptionService {
         long revision = revisions.bump(userId);
         LocalDate today = LocalDate.now(clock);
         boolean counted = SubscriptionRules.reserveCounts(saved, subs.expensesBetween(userId, today,
-                today.plusDays(SubscriptionRules.RESERVE_WINDOW_DAYS)), today);
+                today.plusDays(SubscriptionRules.RESERVE_WINDOW_DAYS)), today, v2);
         SubscriptionView view = new SubscriptionView(saved.id(), saved.name(), saved.amountSen(), saved.cycle(),
                 saved.date(), saved.reminder(), saved.reserve(), saved.active(),
                 SubscriptionRules.annualSen(saved.cycle(), saved.amountSen()), counted);

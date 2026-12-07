@@ -10,8 +10,10 @@ import java.util.Map;
 import java.util.UUID;
 import my.unibudget.account.ProfileRepository;
 import my.unibudget.api.ApiResponse;
+import my.unibudget.api.V2Field;
 import my.unibudget.common.ValidationException;
 import my.unibudget.consistency.RevisionGuard;
+import my.unibudget.ledger.Allocations;
 import my.unibudget.ledger.LedgerRecord;
 import my.unibudget.ledger.LedgerRepository;
 import my.unibudget.ledger.SummaryService;
@@ -82,7 +84,8 @@ public class ReportService {
     public record ScenarioView(String mode, long amountSen, long beforeSen, long afterSen, long cashAfterSen,
                                long plannedAfterSen, long allocatedSen, long unallocatedSen, long futureDeltaSen,
                                long futureEventDeltaSen, long flexibleAfterEventSen,
-                               List<ReportMath.GoalImpact> goals) {
+                               List<ReportMath.GoalImpact> goals, @V2Field String fundingSource,
+                               @V2Field Long coveredByEssentialSen, @V2Field Long uncoveredSen) {
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -143,17 +146,39 @@ public class ReportService {
     /** POST /what-if: Spending | Plans | Income | Recurring. A projection only: never writes anything. */
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ApiResponse<ScenarioView> whatIf(UUID userId, String mode, Long amountSen) {
+        return whatIf(userId, mode, amountSen, null);
+    }
+
+    /**
+     * {@code fundingSource} ESSENTIAL (financial model v2, Spending only): the part covered by the remaining
+     * essential budget lowers cash and planned funds equally, so only the uncovered part lowers flexible.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ApiResponse<ScenarioView> whatIf(UUID userId, String mode, Long amountSen, String fundingSource) {
         new ValidationException.Collector()
+                .check(fundingSource == null || Vocabulary.FUNDING_SOURCES.contains(fundingSource), "fundingSource",
+                        "Use ESSENTIAL or FLEXIBLE.")
+                .check(fundingSource == null || "Spending".equals(mode), "fundingSource",
+                        "Paid from applies only to Spending scenarios.")
                 .check(mode != null && ReportMath.SCENARIO_MODES.contains(mode), "mode",
                         "Use one of " + ReportMath.SCENARIO_MODES + ".")
                 .check(amountSen != null && amountSen >= 0 && amountSen <= Vocabulary.MAX_ONBOARDING_SEN, "amountSen",
                         "Enter an amount of 0 sen or more.")
                 .throwIfAny();
         Summary s = summaries.summary(userId);
-        Scenario r = ReportMath.simulate(mode, amountSen, s.balanceSen(), s.plannedSen(), s.flexibleSen(),
+        boolean split = summaries.model().v2() && "Spending".equals(mode);
+        long covered = split && Allocations.ESSENTIAL.equals(fundingSource)
+                ? Math.min(amountSen, s.essential() == null ? 0 : s.essential().remainingSen()) : 0;
+        long uncovered = amountSen - covered;
+        Scenario r = ReportMath.simulate(mode, uncovered, s.balanceSen(), s.plannedSen(), s.flexibleSen(),
                 plans.list(userId));
-        return ApiResponse.of(new ScenarioView(r.mode(), r.amountSen(), r.beforeSen(), r.afterSen(), r.cashAfterSen(),
-                r.plannedAfterSen(), r.allocatedSen(), r.unallocatedSen(), r.futureDeltaSen(), r.futureEventDeltaSen(),
-                r.flexibleAfterEventSen(), r.goals()), revisions.current(userId));
+        // Cash still falls by the whole amount; the covered part comes out of planned essentials.
+        long cashAfter = "Spending".equals(mode) ? s.balanceSen() - amountSen : r.cashAfterSen();
+        long futureDelta = "Spending".equals(mode) ? -amountSen : r.futureDeltaSen();
+        return ApiResponse.of(new ScenarioView(r.mode(), amountSen, r.beforeSen(), r.afterSen(), cashAfter,
+                r.plannedAfterSen() - covered, r.allocatedSen(), r.unallocatedSen(), futureDelta,
+                r.futureEventDeltaSen(), r.flexibleAfterEventSen(), r.goals(),
+                split ? (fundingSource == null ? Allocations.FLEXIBLE : fundingSource) : null,
+                split ? covered : null, split ? uncovered : null), revisions.current(userId));
     }
 }

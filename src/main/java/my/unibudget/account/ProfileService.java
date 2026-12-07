@@ -9,6 +9,7 @@ import my.unibudget.api.ApiResponse;
 import my.unibudget.common.ConflictException;
 import my.unibudget.common.ValidationException;
 import my.unibudget.consistency.RevisionGuard;
+import my.unibudget.ledger.Allocations;
 import my.unibudget.ledger.SummaryService;
 import my.unibudget.ledger.SummaryService.Summary;
 import my.unibudget.ledger.Vocabulary;
@@ -46,7 +47,16 @@ public class ProfileService {
     @Transactional
     public ApiResponse<ProfileResult> update(UUID userId, Long incomeSen, String frequency, Long essentialSen,
                                              Long reserveSen, Long expectedRevision) {
+        return update(userId, incomeSen, frequency, essentialSen, reserveSen, null, expectedRevision);
+    }
+
+    /** {@code essentialMonthlySen} (financial model v2) is the usual monthly essential budget; null = unchanged. */
+    @Transactional
+    public ApiResponse<ProfileResult> update(UUID userId, Long incomeSen, String frequency, Long essentialSen,
+                                             Long reserveSen, Long essentialMonthlySen, Long expectedRevision) {
         new ValidationException.Collector()
+                .check(essentialMonthlySen == null || inRange(essentialMonthlySen), "essentialMonthlySen",
+                        "Must be between 0 and 99,999,999 sen.")
                 .check(expectedRevision != null, "expectedRevision", "Send the revision your change is based on.")
                 .check(incomeSen == null || inRange(incomeSen), "incomeSen", "Must be between 0 and 99,999,999 sen.")
                 .check(essentialSen == null || inRange(essentialSen), "essentialSen", "Must be between 0 and 99,999,999 sen.")
@@ -65,6 +75,42 @@ public class ProfileService {
                 essentialSen != null ? essentialSen : p.essentialSen(),
                 reserveSen != null ? reserveSen : p.reserveSen(),
                 LocalDate.now(clock).withDayOfMonth(1));
+        if (essentialMonthlySen != null) {
+            profiles.updateEssentialMonthly(userId, essentialMonthlySen);
+        }
+        long revision = revisions.bump(userId);
+        return ApiResponse.of(new ProfileResult(profiles.profile(userId), summaries.summary(userId)), revision);
+    }
+
+    /**
+     * POST /essential-budget/confirm (financial model v2 only, docs/FINANCIAL_MODEL_V2.md §2.3, §11.1). Sets this
+     * month's essential budget and says whether it covers the whole month (FULL_PERIOD: spending already recorded
+     * this month is subtracted) or only what is still due (REMAINING). Never changes cash.
+     */
+    @Transactional
+    public ApiResponse<ProfileResult> confirmEssentialBudget(UUID userId, LocalDate periodStart, String kind,
+                                                             Long periodBudgetSen, Long monthlyBudgetSen,
+                                                             Long expectedRevision) {
+        if (!summaries.model().v2()) {
+            throw new ConflictException("FEATURE_NOT_ACTIVE", "The essential budget is not switched on yet.");
+        }
+        LocalDate currentStart = LocalDate.now(clock).withDayOfMonth(1);
+        new ValidationException.Collector()
+                .check(expectedRevision != null, "expectedRevision", "Send the revision your change is based on.")
+                .check(periodStart != null && periodStart.equals(currentStart), "periodStart",
+                        "Use the first day of the current month (" + currentStart + ").")
+                .check(Allocations.FULL_PERIOD.equals(kind) || Allocations.REMAINING.equals(kind), "kind",
+                        "Use FULL_PERIOD or REMAINING.")
+                .check(periodBudgetSen != null && inRange(periodBudgetSen), "periodBudgetSen",
+                        "Must be between 0 and 99,999,999 sen.")
+                .check(monthlyBudgetSen == null || inRange(monthlyBudgetSen), "monthlyBudgetSen",
+                        "Must be between 0 and 99,999,999 sen.")
+                .throwIfAny();
+        revisions.lockAndCheck(userId, expectedRevision);
+        if (!profiles.profile(userId).onboardingComplete()) {
+            throw new ConflictException("ONBOARDING_REQUIRED", "Finish setting up your financial plan first.");
+        }
+        profiles.confirmEssentialBudget(userId, periodBudgetSen, kind, currentStart, monthlyBudgetSen);
         long revision = revisions.bump(userId);
         return ApiResponse.of(new ProfileResult(profiles.profile(userId), summaries.summary(userId)), revision);
     }

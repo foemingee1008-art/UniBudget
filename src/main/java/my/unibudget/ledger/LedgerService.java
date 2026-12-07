@@ -77,7 +77,7 @@ public class LedgerService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ApiResponse<Page<LedgerRecord>> list(UUID userId, LedgerRepository.Filter filter, Page.Request page) {
-        List<LedgerRecord> rows = ledger.list(userId, filter, page.offset(), page.limit() + 1);
+        List<LedgerRecord> rows = withEffects(userId, ledger.list(userId, filter, page.offset(), page.limit() + 1));
         return ApiResponse.of(Page.of(rows, page), revisions.current(userId));
     }
 
@@ -215,7 +215,8 @@ public class LedgerService {
             confirmed.add(ledger.confirm(userId, id));
         }
         long revision = confirmed.isEmpty() ? revisions.current(userId) : revisions.bump(userId);
-        return ApiResponse.of(new ConfirmResult(confirmed, skipped, summaries.summary(userId)), revision);
+        return ApiResponse.of(new ConfirmResult(withEffects(userId, confirmed), skipped, summaries.summary(userId)),
+                revision);
     }
 
     // ---- TNG history import ------------------------------------------------------------------------------------
@@ -357,7 +358,19 @@ public class LedgerService {
 
     private ApiResponse<RecordResult> finish(UUID userId, RecordResult r) {
         long revision = revisions.bump(userId);
-        return ApiResponse.of(new RecordResult(r.record(), summaries.summary(userId)), revision);
+        return ApiResponse.of(new RecordResult(withEffects(userId, List.of(r.record())).getFirst(),
+                summaries.summary(userId)), revision);
+    }
+
+    /**
+     * Adds each confirmed record's allocation ({@code fundingEffect}) from the same snapshot the summary uses.
+     * Skipped when the field is hidden (financial model v1), so v1 does no extra work.
+     */
+    public List<LedgerRecord> withEffects(UUID userId, List<LedgerRecord> records) {
+        if (!summaries.model().showsNewFields() || records.isEmpty()) {
+            return records;
+        }
+        return summaries.allocations(userId).withEffects(records);
     }
 
     private ApiResponse<RemovedResult> finish(UUID userId, RemovedResult r) {

@@ -71,7 +71,9 @@ class FinancialModelFlagTest {
                 .subscriptionSuggestionMatches()).isFalse();                         // phase A switched off
         assertThat(fields.capabilities().essentialBudget()).isFalse();
         var v2 = CapabilitiesController.view(FinancialModel.of(Mode.V2));
-        assertThat(v2.capabilities().fundingSource()).isFalse();      // goes live with rollout step 2
+        assertThat(v2.capabilities().fundingSource()).isTrue();       // live from rollout step 2
+        assertThat(v2.capabilities().essentialBudget()).isTrue();
+        assertThat(fields.capabilities().fundingSource()).isFalse();  // fields mode keeps v1 numbers
         assertThat(v2.capabilities().subscriptionSettlement()).isFalse();   // step 3
         assertThat(v2.minimumClientVersion()).isNull();
     }

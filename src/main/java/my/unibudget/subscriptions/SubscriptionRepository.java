@@ -124,8 +124,13 @@ public class SubscriptionRepository {
                 .query(Boolean.class).optional().orElse(true);
     }
 
-    /** Eligible renewal reserves for the summary (planned funds). */
+    /** Eligible renewal reserves for the summary (planned funds), RC6 rule. */
     public static long reserveSen(JdbcClient jdbc, UUID userId, LocalDate today) {
+        return reserveSen(jdbc, userId, today, false);
+    }
+
+    /** Eligible renewal reserves; {@code v2} applies the one-exact-payment rule. */
+    public static long reserveSen(JdbcClient jdbc, UUID userId, LocalDate today, boolean v2) {
         LocalDate horizon = today.plusDays(SubscriptionRules.RESERVE_WINDOW_DAYS);
         List<Subscription> subs = jdbc.sql("select " + COLUMNS + " from subscriptions where user_id = :u and active"
                         + " and reserve and date >= :today and date <= :horizon")
@@ -134,7 +139,7 @@ public class SubscriptionRepository {
         if (subs.isEmpty()) {
             return 0;
         }
-        return SubscriptionRules.reserveSen(subs, paymentsBetween(jdbc, userId, today, horizon), today);
+        return SubscriptionRules.reserveSen(subs, paymentsBetween(jdbc, userId, today, horizon), today, v2);
     }
 
     static Subscription map(ResultSet rs, int n) throws SQLException {

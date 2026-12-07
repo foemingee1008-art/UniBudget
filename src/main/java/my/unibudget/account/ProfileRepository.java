@@ -8,6 +8,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import my.unibudget.api.V2Field;
 import my.unibudget.config.AppProperties;
 import my.unibudget.ledger.LedgerService.AdjustmentView;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -28,7 +29,8 @@ public class ProfileRepository {
     /** Contract §06 financial profile. {@code monthlyIncomeSen} applies RC6's weekly formula. */
     public record FinancialProfile(String name, boolean onboardingComplete, Long openingSen, long openingDeltaSen,
                                    long incomeSen, String incomeFrequency, long monthlyIncomeSen,
-                                   long essentialSen, long reserveSen) {
+                                   long essentialSen, long reserveSen,
+                                   @V2Field Long essentialMonthlySen) {
     }
 
     public record OnboardingDraft(int resumeStep, String payload, OffsetDateTime updatedAt) {
@@ -42,7 +44,7 @@ public class ProfileRepository {
     public FinancialProfile profile(UUID userId) {
         return jdbc.sql("""
                 select u.name, p.onboarding_complete, p.opening_sen, p.opening_delta_sen, p.income_sen,
-                       p.income_frequency, p.essential_sen, p.reserve_sen
+                       p.income_frequency, p.essential_sen, p.reserve_sen, p.essential_monthly_sen
                 from financial_profiles p join users u on u.id = p.user_id where p.user_id = :u""")
                 .param("u", userId)
                 .query((rs, n) -> {
@@ -50,9 +52,12 @@ public class ProfileRepository {
                     String freq = rs.getString("income_frequency");
                     long opening = rs.getLong("opening_sen");
                     Long openingSen = rs.wasNull() ? null : opening;   // read wasNull right after getLong
+                    long monthly = rs.getLong("essential_monthly_sen");
+                    Long monthlySen = rs.wasNull() ? null : monthly;
                     return new FinancialProfile(rs.getString("name"), rs.getBoolean("onboarding_complete"),
                             openingSen, rs.getLong("opening_delta_sen"), income, freq,
-                            monthlyIncome(income, freq), rs.getLong("essential_sen"), rs.getLong("reserve_sen"));
+                            monthlyIncome(income, freq), rs.getLong("essential_sen"), rs.getLong("reserve_sen"),
+                            monthlySen);
                 })
                 .single();
     }
@@ -97,6 +102,30 @@ public class ProfileRepository {
                 where user_id = :u""")
                 .param("u", userId).param("income", incomeSen).param("freq", frequency)
                 .param("essential", essentialSen).param("reserve", reserveSen).param("ps", periodStart)
+                .update();
+    }
+
+    /** The usual monthly essential budget, used as the provisional amount for a new month. Never cash. */
+    public void updateEssentialMonthly(UUID userId, long monthlySen) {
+        jdbc.sql("update financial_profiles set essential_monthly_sen = :m, updated_at = now() where user_id = :u")
+                .param("u", userId).param("m", monthlySen).update();
+    }
+
+    /**
+     * Confirms this month's essential budget (financial model v2, docs/FINANCIAL_MODEL_V2.md §2.3, §11.1).
+     * FULL_PERIOD counts from the 1st, 00:00 Malaysia time; REMAINING counts from now.
+     */
+    public void confirmEssentialBudget(UUID userId, long periodBudgetSen, String kind, LocalDate periodStart,
+                                       Long monthlySen) {
+        jdbc.sql("""
+                update financial_profiles set essential_sen = :budget, essential_basis_kind = :kind,
+                    essential_basis_at = case when :kind = 'FULL_PERIOD' then :startAt else clock_timestamp() end,
+                    essential_period_start = :ps,
+                    essential_monthly_sen = coalesce(:monthly, essential_monthly_sen), updated_at = now()
+                where user_id = :u""")
+                .param("u", userId).param("budget", periodBudgetSen).param("kind", kind).param("ps", periodStart)
+                .param("startAt", periodStart.atStartOfDay(zone).toOffsetDateTime())
+                .param("monthly", monthlySen, java.sql.Types.BIGINT)
                 .update();
     }
 

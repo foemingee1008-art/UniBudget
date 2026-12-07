@@ -41,8 +41,8 @@ public class CapabilitiesController {
     }
 
     public static CapabilitiesView view(FinancialModel model) {
-        // fundingSource and essentialBudget go live with rollout step 2, subscriptionSettlement with step 3.
+        // subscriptionSettlement goes live with rollout step 3.
         return new CapabilitiesView(model.name(),
-                new Capabilities(false, false, false, model.showsNewFields() && model.phaseA()), null);
+                new Capabilities(model.v2(), model.v2(), false, model.showsNewFields() && model.phaseA()), null);
     }
 }
