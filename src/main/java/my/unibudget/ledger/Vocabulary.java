@@ -21,6 +21,12 @@ public final class Vocabulary {
             "Food & Beverage", "Transport", "Education", "Entertainment", "Laundry / Services",
             "Daily Essentials", "Allowance", "Shopping", "Subscriptions", "Other", UNCATEGORISED);
 
+    /** Financial model v2: which allocation an Expense or Refund is paid from (null = not chosen = FLEXIBLE). */
+    public static final List<String> FUNDING_SOURCES = List.of("ESSENTIAL", "FLEXIBLE");
+
+    /** Record types that can carry a funding source. */
+    public static final List<String> FUNDED_TYPES = List.of("Expense", "Refund");
+
     public static final List<String> PLAN_TERMS = List.of("Short-term", "Long-term");
 
     public static final List<String> INCOME_FREQUENCIES = List.of("Monthly", "Weekly", "Irregular");

@@ -322,3 +322,204 @@ because they need the implementation.
 14. **Flag:** `v1` responses are byte-for-byte today's shape; `fields` adds only new fields; `v2` changes the
     numbers.
 15. **Consistency:** summary, bootstrap, what-if, forecast and copilot facts agree in all three flag modes.
+
+## 11. Resolutions after the second review (these override §2–§8 where they differ)
+
+### 11.1 Essential budget boundary (same-day edits, confirmation)
+
+A date is not precise enough: a user who spent RM25 today and then says "RM200 still due" must see RM200
+remaining, not RM175. The boundary is therefore a **timestamp**:
+
+| Column | Meaning |
+|---|---|
+| `essential_sen` | The amount set at the boundary (unchanged meaning for the old APK: "still due") |
+| `essential_basis_at` (timestamptz) | The moment that amount was set |
+| `essential_basis_kind` | `REMAINING` (an amount still due from that moment) or `FULL_PERIOD` (the whole month's budget) |
+| `essential_period_start` (date) | The month the amount belongs to |
+| `essential_monthly_sen` (nullable) | The normal monthly budget, used only to propose next month's amount |
+
+These replace `essential_from` from §2.1.
+
+**Which essential spending counts** in the current month:
+
+- **`FULL_PERIOD`:** every ESSENTIAL record dated in the month.
+- **`REMAINING`:** a record dated **after** the boundary's date counts. A record dated **on** the boundary's date
+  counts only if it was created at or after `essential_basis_at`. A record dated **before** it is
+  `OUTSIDE_PERIOD`, because the user's "still due" figure already excluded it.
+
+Consequences, all covered by tests:
+
+| Situation | Result |
+|---|---|
+| RM25 spent today, then "RM200 still due" | Remaining RM200 |
+| Backdated record created later, dated before the boundary | `OUTSIDE_PERIOD` |
+| A record's amount edited later | Keeps its creation time, so its side of the boundary doesn't change |
+| A record's date moved past the boundary date | Counts from then on |
+
+**Who sets the boundary:**
+
+| Action | Kind | Boundary |
+|---|---|---|
+| Onboarding | `REMAINING` | now |
+| `PATCH /financial-profile {essentialSen}` (old and new APK) | `REMAINING` | now |
+| `POST /essential-budget/confirm` | sent by the app (`FULL_PERIOD` or `REMAINING`) | `FULL_PERIOD` → the 1st, 00:00 MYT; `REMAINING` → now |
+
+**Confirmation.** The confirm request must say which kind the amount is. The app asks either "What is your
+essential budget for January?" (`FULL_PERIOD`, so spending already recorded this month is subtracted) or "How
+much is still due this month?" (`REMAINING`).
+
+**Provisional budget.** Shown with `status = NEEDS_CONFIRMATION` and these extra fields:
+- `provisionalSource`: `MONTHLY_BUDGET` or `PREVIOUS_PERIOD_AMOUNT`;
+- `previousAmountWasPartial: true` when last month's amount was a `REMAINING` figure set after the 1st, so the
+  app can warn "Last month's amount covered only part of the month".
+
+### 11.2 Subscription settlement: released vs newly reserved
+
+Settling a renewal and reserving the next one are separate effects. A fully covered payment does **not**
+necessarily leave flexible unchanged: a Weekly or Monthly subscription's next renewal may enter the 30-day
+window the moment the current one is settled.
+
+Every settlement write (`link`, `unlink`, `skip`, `unskip`) returns, next to `summary`:
+
+```json
+"settlementEffect": {
+  "subscriptionId": "…", "settledRenewalDate": "2026-12-07",
+  "releasedReserveSen": 890,          "nextRenewalDate": "2027-01-07",
+  "newReserveSen": 0,                 "netFlexibleChangeSen": 890,
+  "flexibleBeforeSen": -1700,         "flexibleAfterSen": -810
+}
+```
+
+All values come from the same summary before and after the write, inside one transaction. The copilot reads the
+same fields, so its explanation matches the dashboard. Each subscription in the overview also exposes
+`reservedSen` (held now) and `reservedForDate`.
+
+**Schedule rules:**
+
+| Case | Rule |
+|---|---|
+| Early payment (before the renewal date) | `link` settles the current renewal, which is the oldest unsettled one. The next renewal is reserved as soon as it is within 30 days. |
+| Late payment | Settles the overdue renewal; it stops being reserved. |
+| Several missed renewals | Only the **current** (oldest unsettled) renewal is reserved, never several at once. The overview shows `missedRenewalCount`. Each one is settled or skipped in turn. |
+| Amount changed | Unsettled renewals use the new amount; settled ones keep their payment. |
+| Cycle or anchor (date) changed | The schedule restarts at the new date: `tracking_from` moves to it, and earlier settlement rows stay as history (`lastPaymentDate` is kept). Nothing becomes overdue because of the change. |
+| `track` with a name already tracked | **`409 SUBSCRIPTION_ALREADY_TRACKED`** with the existing id; never an overwrite. The app offers `link` or an explicit edit. (`v1` keeps the RC6 upsert, so the old APK behaves as today until v2.) |
+
+### 11.3 Exclusivity: uniqueness for legacy matches too
+
+- A transaction settles **at most one** renewal: the explicit link is unique per transaction, and a linked
+  transaction is never also considered for legacy matching.
+- A renewal is settled at most once: a renewal with a link is never legacy-settled.
+- **Legacy match:** exactly one confirmed Expense with the same name key, amount and date as an unsettled
+  scheduled renewal. With **two or more** such payments, none settles. The renewal shows
+  `LEGACY_MATCH_AMBIGUOUS` and needs an explicit `link`.
+- Name keys are unique per user (existing index), so one payment can legacy-match at most one subscription.
+
+`fundingEffect` values, covering every record kind:
+
+| Value | Records |
+|---|---|
+| `PENDING` | Draft (no effect) |
+| `HISTORY` | Imported history (no effect) |
+| `INCOME` | Income (adds cash, so flexible) |
+| `TRANSFER` | Transfer (no effect) |
+| `SUBSCRIPTION` | Expense or Refund settling a renewal |
+| `ESSENTIAL` | Expense or Refund consuming or returning essential budget |
+| `OUTSIDE_PERIOD` | Tagged ESSENTIAL but outside the current essential window |
+| `FLEXIBLE` | Any other Expense or Refund |
+
+### 11.4 Refunds when essential spending is over budget
+
+`used = max(0, Σ essential expenses − Σ essential refunds)` in the window, and `remaining = max(0, budget − used)`.
+A refund therefore **offsets overspending first**. With a budget of RM280, spending of RM300 and a refund of RM10:
+used RM290, remaining RM0 both before and after, and flexible **+RM10**. (The §5 phrase "used −min(amount,
+used)" is replaced by this.)
+
+**Limitation (stated plainly):** without a reference to the original expense, the model cannot know which
+expense a refund belongs to. A refund dated this month and tagged ESSENTIAL is attributed to this month even if
+the purchase was last month. The default (FLEXIBLE) avoids this, and the cap prevents it from creating budget
+that was never spent this month. **Exact cross-month attribution is not guaranteed.** `refundOfId` stays
+deferred.
+
+### 11.5 Phase A detection windows
+
+**Every new detection rule is bounded to 60 days:** the Subscriptions category and all new aliases, including
+generic ones like Google and Apple. Only the original RC6 phrases keep today's unbounded behaviour, so nothing
+that is suggested today disappears. Suggestions remain advisory only.
+
+### 11.6 Capabilities and the old APK
+
+**`GET /capabilities`** (public, available in every mode):
+
+```json
+{"data": {"financialModel": "v1",
+  "capabilities": {"fundingSource": false, "essentialBudget": false, "subscriptionSettlement": false,
+                   "subscriptionSuggestionMatches": false},
+  "minimumClientVersion": null}}
+```
+
+**What each mode shows:**
+
+| Mode | What appears |
+|---|---|
+| `v1` | No new response fields. `fundingSource` sent by an app is stored but has no effect. |
+| `fields` | New fields appear with values that **match the v1 calculation**: `essential.usedSen = 0`, `remainingSen = periodBudgetSen`, `fundingEffect` never `ESSENTIAL`. Every financial capability is `false`, so no new financial feature appears to work. The one exception is `subscriptionSuggestionMatches`, which is `true`: phase A suggestion fields are real values in this mode, which keeps phase A separate from the v2 calculation. |
+| `v2` | Capabilities `true`; the new calculation is live. |
+
+**Mixed APK versions.** When v2 is activated, the server can require a minimum app version. The new APK sends
+`X-UniBudget-Client: <version>`. With `CLIENT_MIN_VERSION` set, authenticated requests without a sufficient
+version get `426 CLIENT_UPGRADE_REQUIRED` ("Please update UniBudget"), and the old APK can no longer write data
+that it would misinterpret, or show a Balance Breakdown that doesn't add up. This is the coordinated-upgrade
+strategy; the team chooses when to set it.
+
+### 11.7 Delivery steps (implementation order)
+
+| Step | Contents |
+|---|---|
+| 1 | V7 (funding source and essential columns), `FINANCIAL_MODEL` flag, `/capabilities`, `fundingSource` stored and validated, phase A |
+| 2 | Essential lifecycle, confirm route, `fundingEffect`, exclusivity with legacy matching, refunds, what-if |
+| 3 | V8 (`subscription_payments`, `tracking_from`), link, unlink, skip, overdue, `settlementEffect`, no-overwrite `track` |
+| 4 | Client-version gate, OpenAPI, the remaining handover items |
+
+`v2` is activated only with the team's explicit approval.
+
+## 12. Implementation status
+
+### Step 1: done (not deployed)
+
+- **`V7__essential_budget.sql`:**
+  - `ledger_records.funding_source`, with a constraint allowing it only on Expense, Refund or drafts;
+  - a partial index for ESSENTIAL records;
+  - the four essential boundary columns on `financial_profiles`, backfilled for existing accounts as a
+    `REMAINING` amount set at migration time.
+- **`FINANCIAL_MODEL` flag:**
+  - `FinancialModel`: `v1`, `fields` or `v2`; unknown values fall back to `v1`.
+  - `@V2Field` and `V2FieldsModule`: v2-only response fields are removed while in `v1`.
+- **`GET /capabilities`:** public. In step 1 every financial capability is `false`. `subscriptionSuggestionMatches`
+  is `true` from `fields` mode.
+- **`fundingSource`:**
+  - Stored and validated on `POST`/`PATCH /transactions` and `POST`/`PATCH /drafts`, and kept through draft
+    confirmation. **It has no effect on any balance yet.**
+  - Omitted on an edit = unchanged.
+  - Rejected with Income or Transfer.
+  - Cleared automatically when an edit changes the type to Income or Transfer.
+- **Essential boundary:**
+  - Onboarding records it.
+  - `PATCH /financial-profile` moves it only when the essential amount actually changes.
+- **Subscription phase A:**
+  - Category rule and alias families, 60-day window for the new rules, RC6 phrases unchanged.
+  - Behind its own switch, **`SUBSCRIPTION_DETECTION`**: `rc6` (default, today's rule) or `phase-a`. It is
+    independent of `FINANCIAL_MODEL`, so phase A can be turned on alone after the compatibility check.
+  - `reason` and `possibleMatches` on suggestions (shown from `fields`); never auto-linked.
+  - `subscriptionSuggestionMatches` is `true` only with `phase-a` and `fields` or `v2`.
+- **Deploying step 1 changes nothing for the current APK:** with both switches at their defaults, every response
+  and every suggestion is exactly as today. The only effect is the additive V7 migration.
+- **Tests:** 171 automated tests pass, 24 of them new for step 1:
+  - flag and capabilities;
+  - hidden fields over the real Spring mapper;
+  - detection rules and matches;
+  - `fundingSource` lifecycle against the test database;
+  - the boundary;
+  - the reported Google payment.
+
+  One existing test fixture was corrected: it filed "Lunch" under the Subscriptions category.

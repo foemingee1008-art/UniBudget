@@ -156,7 +156,9 @@ class SubscriptionIntegrationTest {
         UUID first = pay(u, "Spotify Premium", 1_590, TODAY.minusDays(30));
         pay(u, "spotify  premium", 1_590, TODAY);
         UUID gym = pay(u, "Gym membership", 8_000, TODAY);
-        pay(u, "Lunch", 1_250, TODAY);
+        // An ordinary expense (its own category; a Subscriptions category alone would now be suggested, phase A).
+        inTx(() -> ledger.create(u, new RecordInput("Lunch", 1_250L, "Expense", "Food & Beverage", "Manual Entry",
+                TODAY, "", null, null, rev(u))));
 
         var overview = inTx(() -> subs.overview(u));
         assertThat(overview.suggestions()).extracting(SubscriptionService.SuggestionView::id).containsExactly(first, gym);

@@ -37,6 +37,10 @@ springdoc:
 
 unibudget:
   zone: Asia/Kuala_Lumpur
+  # Financial model v2 rollout switch (docs/FINANCIAL_MODEL_V2.md): v1 (default), fields or v2.
+  financial-model: ${FINANCIAL_MODEL:v1}
+  # Subscription detection: rc6 (default, today's rule) or phase-a (category and alias rules, 60-day window).
+  subscription-detection: ${SUBSCRIPTION_DETECTION:rc6}
   supabase:
     url: ${SUPABASE_URL}
     anon-key: ${SUPABASE_ANON_KEY}

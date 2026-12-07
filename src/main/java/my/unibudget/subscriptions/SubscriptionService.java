@@ -10,14 +10,17 @@ import java.util.Set;
 import java.util.UUID;
 import my.unibudget.account.ProfileRepository;
 import my.unibudget.api.ApiResponse;
+import my.unibudget.api.V2Field;
 import my.unibudget.common.ConflictException;
 import my.unibudget.common.NotFoundException;
 import my.unibudget.common.ValidationException;
+import my.unibudget.config.FinancialModel;
 import my.unibudget.consistency.RevisionGuard;
 import my.unibudget.ledger.SummaryService;
 import my.unibudget.ledger.SummaryService.Summary;
 import my.unibudget.subscriptions.SubscriptionRepository.Candidate;
 import my.unibudget.subscriptions.SubscriptionRepository.Subscription;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,14 +37,24 @@ public class SubscriptionService {
     private final RevisionGuard revisions;
     private final ProfileRepository profiles;
     private final Clock clock;
+    private final boolean phaseA;
 
+    @Autowired
     public SubscriptionService(SubscriptionRepository subs, SummaryService summaries, RevisionGuard revisions,
-                               ProfileRepository profiles, Clock clock) {
+                               ProfileRepository profiles, Clock clock, FinancialModel model) {
         this.subs = subs;
         this.summaries = summaries;
         this.revisions = revisions;
         this.profiles = profiles;
         this.clock = clock;
+        this.phaseA = model.phaseA();
+    }
+
+    /** Phase A detection on (tests and tools). */
+    public SubscriptionService(SubscriptionRepository subs, SummaryService summaries, RevisionGuard revisions,
+                               ProfileRepository profiles, Clock clock) {
+        this(subs, summaries, revisions, profiles, clock,
+                FinancialModel.of(FinancialModel.Mode.V1, true));
     }
 
     /** A tracked subscription plus derived values. {@code annualSen} is null for Unknown cycles. */
@@ -51,7 +64,17 @@ public class SubscriptionService {
     }
 
     /** A detected payment awaiting a decision; {@code id} is the payment's transaction id. */
-    public record SuggestionView(UUID id, String name, long amountSen, LocalDate date, UUID existingSubscriptionId) {
+    /**
+     * {@code reason} (NAME or CATEGORY) and {@code possibleMatches} are subscription phase A fields, shown from
+     * FINANCIAL_MODEL=fields. Matches are never linked automatically.
+     */
+    public record SuggestionView(UUID id, String name, long amountSen, LocalDate date, UUID existingSubscriptionId,
+                                 @V2Field String reason, @V2Field List<PossibleMatch> possibleMatches) {
+    }
+
+    /** An active subscription this payment may belong to: SAME_NAME or SAME_SERVICE_FAMILY_AND_AMOUNT. */
+    public record PossibleMatch(UUID subscriptionId, String name, long amountSen, LocalDate nextRenewalDate,
+                                String matchReason) {
     }
 
     public record Overview(List<SubscriptionView> subscriptions, List<SuggestionView> suggestions,
@@ -132,7 +155,7 @@ public class SubscriptionService {
             throw new ValidationException(Map.of("details", "Confirm the billing information before tracking."));
         }
         start(userId, expected);
-        List<Candidate> candidates = subs.unresolvedCandidates(userId);
+        List<Candidate> candidates = subs.unresolvedCandidates(userId, LocalDate.now(clock), phaseA);
         Candidate target = suggestions(candidates).stream().filter(c -> c.transactionId().equals(transactionId))
                 .findFirst().orElseThrow(() -> new NotFoundException("Suggestion"));
         if ("track".equals(action)) {
@@ -172,11 +195,12 @@ public class SubscriptionService {
                 SubscriptionRules.annualSen(s.cycle(), s.amountSen()),
                 SubscriptionRules.reserveCounts(s, payments, today))).toList();
         List<SuggestionView> suggestions = new ArrayList<>();
-        for (Candidate c : suggestions(subs.unresolvedCandidates(userId))) {
+        for (Candidate c : suggestions(subs.unresolvedCandidates(userId, today, phaseA))) {
             String key = SubscriptionRules.nameKey(c.name());
             UUID existing = all.stream().filter(s -> SubscriptionRules.nameKey(s.name()).equals(key))
                     .map(Subscription::id).findFirst().orElse(null);
-            suggestions.add(new SuggestionView(c.transactionId(), c.name(), c.amountSen(), c.date(), existing));
+            suggestions.add(new SuggestionView(c.transactionId(), c.name(), c.amountSen(), c.date(), existing,
+                    c.reason(), possibleMatches(c, all)));
         }
         long annual = SubscriptionRules.annualSen(all);
         boolean reminders = subs.renewalReminders(userId);
@@ -186,6 +210,28 @@ public class SubscriptionService {
                 SubscriptionRules.upcoming(all, today, reminders).stream().map(Subscription::id).toList(),
                 active, unknown, SubscriptionRules.monthlySen(annual), annual,
                 SubscriptionRules.reserveSen(all, payments, today), reminders);
+    }
+
+    /**
+     * Active subscriptions a payment may belong to: the same name, or the same service family with the identical
+     * amount ("Google" RM8.90 may be YouTube Premium or Google One RM8.90). The user always chooses.
+     */
+    static List<PossibleMatch> possibleMatches(Candidate c, List<Subscription> all) {
+        String key = SubscriptionRules.nameKey(c.name());
+        String family = SubscriptionRules.family(c.name());
+        List<PossibleMatch> out = new ArrayList<>();
+        for (Subscription s : all) {
+            if (!s.active()) {
+                continue;
+            }
+            String reason = SubscriptionRules.nameKey(s.name()).equals(key) ? "SAME_NAME"
+                    : family != null && family.equals(SubscriptionRules.family(s.name())) && s.amountSen() == c.amountSen()
+                            ? "SAME_SERVICE_FAMILY_AND_AMOUNT" : null;
+            if (reason != null) {
+                out.add(new PossibleMatch(s.id(), s.name(), s.amountSen(), s.date(), reason));
+            }
+        }
+        return List.copyOf(out);
     }
 
     /** One suggestion per name key: the oldest unresolved payment. */

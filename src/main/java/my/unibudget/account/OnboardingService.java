@@ -157,7 +157,7 @@ public class OnboardingService {
         }
         profiles.updateName(userId, req.name().strip());
         profiles.completeOnboarding(userId, req.balanceSen(), req.incomeSen(), frequency, req.essentialSen(),
-                req.reserveSen());
+                req.reserveSen(), LocalDate.now(clock).withDayOfMonth(1));
         if (hasGoal) {
             // RC6 PlanningStore: the onboarding goal becomes a pinned plan with the allocation reserved.
             plans.insert(userId, goalName, term, target, 0, allocation, req.goalDate(), true, 1);

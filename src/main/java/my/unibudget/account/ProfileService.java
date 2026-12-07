@@ -1,5 +1,8 @@
 package my.unibudget.account;
 
+import java.time.Clock;
+import java.time.LocalDate;
+
 import java.util.UUID;
 import my.unibudget.account.ProfileRepository.FinancialProfile;
 import my.unibudget.api.ApiResponse;
@@ -20,13 +23,15 @@ public class ProfileService {
     private final RevisionGuard revisions;
     private final SummaryService summaries;
     private final AccountService accounts;
+    private final Clock clock;
 
     public ProfileService(ProfileRepository profiles, RevisionGuard revisions, SummaryService summaries,
-                          AccountService accounts) {
+                          AccountService accounts, Clock clock) {
         this.profiles = profiles;
         this.revisions = revisions;
         this.summaries = summaries;
         this.accounts = accounts;
+        this.clock = clock;
     }
 
     public record ProfileResult(FinancialProfile profile, Summary summary) {
@@ -58,7 +63,8 @@ public class ProfileService {
                 incomeSen != null ? incomeSen : p.incomeSen(),
                 frequency != null ? frequency : p.incomeFrequency(),
                 essentialSen != null ? essentialSen : p.essentialSen(),
-                reserveSen != null ? reserveSen : p.reserveSen());
+                reserveSen != null ? reserveSen : p.reserveSen(),
+                LocalDate.now(clock).withDayOfMonth(1));
         long revision = revisions.bump(userId);
         return ApiResponse.of(new ProfileResult(profiles.profile(userId), summaries.summary(userId)), revision);
     }

@@ -16,7 +16,8 @@ import org.springframework.stereotype.Repository;
 public class LedgerRepository {
 
     static final String COLUMNS = "id, status, name, amount_sen, currency, type, category, source, date, note, history,"
-            + " duplicate_resolved, import_fingerprint, category_status, type_review, draft_order, created_at, updated_at";
+            + " duplicate_resolved, import_fingerprint, category_status, type_review, draft_order, created_at, updated_at,"
+            + " funding_source";
 
     private final JdbcClient jdbc;
 
@@ -26,7 +27,13 @@ public class LedgerRepository {
 
     /** Editable fields of a record. */
     public record Fields(String name, Long amountSen, String type, String category, LocalDate date, String note,
-                         String categoryStatus, boolean typeReview) {
+                         String categoryStatus, boolean typeReview, String fundingSource) {
+
+        /** Fields without a funding source. */
+        public Fields(String name, Long amountSen, String type, String category, LocalDate date, String note,
+                      String categoryStatus, boolean typeReview) {
+            this(name, amountSen, type, category, date, note, categoryStatus, typeReview, null);
+        }
     }
 
     public record Filter(String status, LocalDate from, LocalDate to, String type, String category,
@@ -36,14 +43,14 @@ public class LedgerRepository {
     public LedgerRecord insert(UUID userId, String status, Fields f, String source, boolean history,
                                String importFingerprint) {
         return jdbc.sql("insert into ledger_records (user_id, status, name, amount_sen, type, category, source, date,"
-                        + " note, history, import_fingerprint, category_status, type_review)"
+                        + " note, history, import_fingerprint, category_status, type_review, funding_source)"
                         + " values (:u, :status, :name, :amount, :type, :category, :source, :date, :note, :history,"
-                        + " :fp, :cs, :tr) returning " + COLUMNS)
+                        + " :fp, :cs, :tr, :fs) returning " + COLUMNS)
                 .param("u", userId).param("status", status)
                 .param("name", f.name()).param("amount", f.amountSen()).param("type", f.type())
                 .param("category", f.category()).param("source", source).param("date", f.date())
                 .param("note", f.note()).param("history", history).param("fp", importFingerprint)
-                .param("cs", f.categoryStatus()).param("tr", f.typeReview())
+                .param("cs", f.categoryStatus()).param("tr", f.typeReview()).param("fs", f.fundingSource())
                 .query(LedgerRepository::map)
                 .single();
     }
@@ -57,11 +64,12 @@ public class LedgerRepository {
     public LedgerRecord update(UUID userId, UUID id, Fields f) {
         return jdbc.sql("update ledger_records set name = :name, amount_sen = :amount, type = :type,"
                         + " category = :category, date = :date, note = :note, category_status = :cs, type_review = :tr,"
-                        + " updated_at = clock_timestamp() where user_id = :u and id = :id returning " + COLUMNS)
+                        + " funding_source = :fs, updated_at = clock_timestamp()"
+                        + " where user_id = :u and id = :id returning " + COLUMNS)
                 .param("u", userId).param("id", id)
                 .param("name", f.name()).param("amount", f.amountSen()).param("type", f.type())
                 .param("category", f.category()).param("date", f.date()).param("note", f.note())
-                .param("cs", f.categoryStatus()).param("tr", f.typeReview())
+                .param("cs", f.categoryStatus()).param("tr", f.typeReview()).param("fs", f.fundingSource())
                 .query(LedgerRepository::map).single();
     }
 
@@ -184,6 +192,7 @@ public class LedgerRepository {
                 rs.getBoolean("type_review"),
                 draftOrder,
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
-                rs.getObject("updated_at", OffsetDateTime.class).toInstant());
+                rs.getObject("updated_at", OffsetDateTime.class).toInstant(),
+                rs.getString("funding_source"));
     }
 }

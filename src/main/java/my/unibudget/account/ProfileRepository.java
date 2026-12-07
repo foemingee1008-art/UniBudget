@@ -62,23 +62,41 @@ public class ProfileRepository {
         return "Weekly".equals(frequency) ? Math.floorDiv(Math.addExact(Math.multiplyExact(incomeSen, 52), 6), 12) : incomeSen;
     }
 
+    /**
+     * The onboarding essential amount is "still due this month" from this moment (financial model v2 boundary,
+     * docs/FINANCIAL_MODEL_V2.md §11.1). {@code periodStart} is the 1st of the current Malaysian month.
+     */
     public void completeOnboarding(UUID userId, long openingSen, long incomeSen, String frequency,
-                                   long essentialSen, long reserveSen) {
+                                   long essentialSen, long reserveSen, LocalDate periodStart) {
         jdbc.sql("""
                 update financial_profiles set onboarding_complete = true, opening_sen = :opening, opening_delta_sen = 0,
                     income_sen = :income, income_frequency = :freq, essential_sen = :essential, reserve_sen = :reserve,
-                    updated_at = now()
+                    essential_basis_at = clock_timestamp(), essential_basis_kind = 'REMAINING',
+                    essential_period_start = :ps, updated_at = now()
                 where user_id = :u""")
                 .param("u", userId).param("opening", openingSen).param("income", incomeSen).param("freq", frequency)
-                .param("essential", essentialSen).param("reserve", reserveSen)
+                .param("essential", essentialSen).param("reserve", reserveSen).param("ps", periodStart)
                 .update();
     }
 
-    public void updateSettings(UUID userId, long incomeSen, String frequency, long essentialSen, long reserveSen) {
-        jdbc.sql("update financial_profiles set income_sen = :income, income_frequency = :freq,"
-                        + " essential_sen = :essential, reserve_sen = :reserve, updated_at = now() where user_id = :u")
+    /**
+     * Settings edit. A <b>changed</b> essential amount means "still due from now" and moves the boundary; sending
+     * the same amount again (an app that sends every field) keeps the boundary, so remaining is not reset.
+     */
+    public void updateSettings(UUID userId, long incomeSen, String frequency, long essentialSen, long reserveSen,
+                               LocalDate periodStart) {
+        jdbc.sql("""
+                update financial_profiles set income_sen = :income, income_frequency = :freq,
+                    essential_basis_at = case when essential_sen <> :essential or essential_basis_at is null
+                                              then clock_timestamp() else essential_basis_at end,
+                    essential_basis_kind = case when essential_sen <> :essential or essential_basis_at is null
+                                                then 'REMAINING' else essential_basis_kind end,
+                    essential_period_start = case when essential_sen <> :essential or essential_basis_at is null
+                                                  then :ps else essential_period_start end,
+                    essential_sen = :essential, reserve_sen = :reserve, updated_at = now()
+                where user_id = :u""")
                 .param("u", userId).param("income", incomeSen).param("freq", frequency)
-                .param("essential", essentialSen).param("reserve", reserveSen)
+                .param("essential", essentialSen).param("reserve", reserveSen).param("ps", periodStart)
                 .update();
     }
 

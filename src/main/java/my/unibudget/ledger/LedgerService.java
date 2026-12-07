@@ -428,7 +428,27 @@ public class LedgerService {
                 in.date() != null ? in.date() : old != null ? old.date() : null,
                 in.note() != null ? in.note() : old != null ? old.note() : "",
                 categoryStatus,
-                detectorTypeUnknown || (old != null && in.type() == null && old.typeReview()));
+                detectorTypeUnknown || (old != null && in.type() == null && old.typeReview()),
+                fundingSource(in, old, type));
+    }
+
+    /**
+     * Financial model v2 funding source: omitted = unchanged on edits. Only Expense and Refund carry one (drafts
+     * may hold one while their type is still unknown). Sending one for another type is an error; an inherited one
+     * is cleared when an edit changes the type, so an older app changing Expense to Income never fails or leaves
+     * an invalid record (docs/FINANCIAL_MODEL_V2.md §7).
+     */
+    static String fundingSource(RecordInput in, LedgerRecord old, String type) {
+        boolean typeAllows = type == null || Vocabulary.FUNDED_TYPES.contains(type);
+        if (in.fundingSource() != null) {
+            if (!typeAllows) {
+                throw new ValidationException(Map.of("fundingSource",
+                        "Paid from applies only to Expense and Refund records."));
+            }
+            return in.fundingSource();
+        }
+        String inherited = old != null ? old.fundingSource() : null;
+        return typeAllows ? inherited : null;
     }
 
     /** RC6 {@code valid} for a record that is (or stays) confirmed, reported per field. */

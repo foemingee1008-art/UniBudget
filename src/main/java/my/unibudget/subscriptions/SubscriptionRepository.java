@@ -28,7 +28,8 @@ public class SubscriptionRepository {
     }
 
     /** A confirmed payment that looks like a subscription and has not been resolved yet. */
-    public record Candidate(UUID transactionId, String name, long amountSen, LocalDate date) {
+    public record Candidate(UUID transactionId, String name, long amountSen, LocalDate date, String category,
+                            String reason) {
     }
 
     public List<Subscription> list(UUID userId) {
@@ -69,20 +70,27 @@ public class SubscriptionRepository {
 
     /**
      * Confirmed, non-history Expense records with no detection decision yet, oldest first. The SQL prefilter is
-     * loose; {@link SubscriptionRules#potential} makes the exact RC6 decision.
+     * loose (RC6 words at any date, anything in the last 60 days); {@link SubscriptionRules#suggestionReason}
+     * makes the exact decision.
      */
-    public List<Candidate> unresolvedCandidates(UUID userId) {
+    public List<Candidate> unresolvedCandidates(UUID userId, LocalDate today, boolean phaseA) {
         return jdbc.sql("""
-                        select r.id, r.name, r.amount_sen, r.date from ledger_records r
+                        select r.id, r.name, r.amount_sen, r.date, r.category from ledger_records r
                         where r.user_id = :u and r.status = 'confirmed' and not r.history and r.type = 'Expense'
-                          and r.name ~* '(spotify|netflix|canva|google|icloud|microsoft|subscription|membership)'
+                          and (r.name ~* '(spotify|netflix|canva|google|icloud|microsoft|subscription|membership)'
+                               or r.date >= :since)
                           and not exists (select 1 from subscription_events e
                                           where e.user_id = :u and e.transaction_id = r.id)
                         order by r.created_at, r.id""")
-                .param("u", userId)
-                .query((rs, n) -> new Candidate(rs.getObject("id", UUID.class), rs.getString("name"),
-                        rs.getLong("amount_sen"), rs.getObject("date", LocalDate.class)))
-                .list().stream().filter(c -> SubscriptionRules.potential(c.name())).toList();
+                .param("u", userId).param("since", today.minusDays(SubscriptionRules.NEW_RULE_WINDOW_DAYS))
+                .query((rs, n) -> {
+                    String name = rs.getString("name");
+                    String category = rs.getString("category");
+                    LocalDate date = rs.getObject("date", LocalDate.class);
+                    return new Candidate(rs.getObject("id", UUID.class), name, rs.getLong("amount_sen"), date,
+                            category, SubscriptionRules.suggestionReason(name, category, date, today, phaseA));
+                })
+                .list().stream().filter(c -> c.reason() != null).toList();
     }
 
     /** Records a decision for each payment (idempotent per payment). */

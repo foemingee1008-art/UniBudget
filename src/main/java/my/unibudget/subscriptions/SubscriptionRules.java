@@ -3,8 +3,10 @@ package my.unibudget.subscriptions;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
@@ -127,6 +129,71 @@ public final class SubscriptionRules {
                 })
                 .sorted(Comparator.comparing(Tracked::date))
                 .toList();
+    }
+
+    // ---- Subscription detection phase A (docs/FINANCIAL_MODEL_V2.md §6, §11.5) ----
+
+    /** The new detection rules (category and aliases) look back this many days; RC6 phrases stay unbounded. */
+    public static final int NEW_RULE_WINDOW_DAYS = 60;
+
+    public static final String REASON_NAME = "NAME";
+    public static final String REASON_CATEGORY = "CATEGORY";
+
+    /** Alias → service family, longest phrases first so "google one" wins over "google". Whole words only. */
+    private static final Map<Pattern, String> ALIASES = new LinkedHashMap<>();
+
+    static {
+        String[][] table = {
+                {"google one", "google"}, {"google play", "google"}, {"youtube", "google"}, {"google", "google"},
+                {"apple music", "apple"}, {"apple tv", "apple"}, {"icloud", "apple"}, {"apple", "apple"},
+                {"microsoft 365", "microsoft"}, {"office 365", "microsoft"}, {"xbox", "microsoft"},
+                {"microsoft", "microsoft"},
+                {"amazon prime", "amazon"}, {"prime video", "amazon"},
+                {"spotify", "spotify"}, {"netflix", "netflix"}, {"disney", "disney"}, {"viu", "viu"},
+                {"iqiyi", "iqiyi"}, {"canva", "canva"}, {"adobe", "adobe"}, {"chatgpt", "openai"},
+                {"openai", "openai"}, {"duolingo", "duolingo"}, {"notion", "notion"}};
+        for (String[] row : table) {
+            ALIASES.put(Pattern.compile("\\b" + row[0].replace(" ", "\\s+") + "\\b", Pattern.CASE_INSENSITIVE),
+                    row[1]);
+        }
+    }
+
+    /** The service family a name belongs to (for example "YouTube Premium" → google), or null. */
+    public static String family(String name) {
+        if (name == null) {
+            return null;
+        }
+        for (Map.Entry<Pattern, String> e : ALIASES.entrySet()) {
+            if (e.getKey().matcher(name).find()) {
+                return e.getValue();
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Why a confirmed, non-history Expense is a subscription suggestion, or null if it is not. The RC6 phrases
+     * apply to any date, as today. The category and alias rules apply only within the last 60 days, so old
+     * payments do not flood the list. A suggestion is advice only: nothing is tracked or linked automatically.
+     */
+    public static String suggestionReason(String name, String category, LocalDate date, LocalDate today) {
+        return suggestionReason(name, category, date, today, true);
+    }
+
+    /** With {@code phaseA} false only the RC6 phrases apply (today's behaviour). */
+    public static String suggestionReason(String name, String category, LocalDate date, LocalDate today,
+                                          boolean phaseA) {
+        if (!phaseA) {
+            return potential(name) ? REASON_NAME : null;
+        }
+        boolean recent = date != null && !date.isBefore(today.minusDays(NEW_RULE_WINDOW_DAYS));
+        if (recent && "Subscriptions".equals(category)) {
+            return REASON_CATEGORY;
+        }
+        if (potential(name) || (recent && family(name) != null)) {
+            return REASON_NAME;
+        }
+        return null;
     }
 
     /** RC6 potential: a confirmed non-history Expense whose name looks like a subscription. */
